@@ -33,7 +33,7 @@ export function renderAccountsTab(el) {
     file, summary, box, more)
 
   // Cập nhật chữ đếm ngược mỗi 30 giây
-  const tick = setInterval(() => el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = cooldownText(n.dataset.until) }), 30_000)
+  const tick = setInterval(() => el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = cooldownText(n.dataset.until) }), 1_000)
 
   async function onFile() {
     const fl = file.files[0]; file.value = ''
