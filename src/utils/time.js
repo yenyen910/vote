@@ -1,8 +1,12 @@
+const pad = (n) => String(n).padStart(2, '0')
+
 export function cooldownText(iso) {
-  const m = Math.floor((new Date(iso) - Date.now()) / 60000)
-  if (m <= 0) return 'Sẵn sàng'
-  const d = Math.floor(m / 1440), hr = Math.floor((m % 1440) / 60), mi = m % 60
-  return 'Còn ' + (d ? `${d} ngày ${hr} giờ` : hr ? `${hr} giờ ${mi} phút` : `${mi} phút`)
+  const sec = Math.floor((new Date(iso) - Date.now()) / 1000)
+  if (Number.isNaN(sec) || sec <= 0) return 'Sẵn sàng'
+  const hr = Math.floor(sec / 3600)
+  const mi = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  return `Còn ${pad(hr)}:${pad(mi)}:${pad(s)}`
 }
 
 // 24 -> "1 ngày", 36 -> "36 giờ"
