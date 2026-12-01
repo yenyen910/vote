@@ -1,0 +1,24 @@
+/* Đổi màu / cỡ chữ / khoảng cách tại đây, cả web đổi theo */
+:root {
+  --primary: #283365;
+  --primary-dark: #1c2450;
+  --primary-light: #e9ecf6;
+  --primary-soft: #f5f6fb;
+
+  --ink: #1a1e36;
+  --ink-soft: #5b6083;
+  --line: #dcdff0;
+  --surface: #ffffff;
+  --bg: #f3f4f9;
+
+  --done: #1f8a5b;       --done-soft: #e3f4ec;
+  --countdown: #a45a10;  --countdown-soft: #fdf0e1;
+  --danger: #c0392b;     --danger-soft: #fbe7e4;
+  --badge-fb: #3b5bdb;   --badge-fb-soft: #e6ebfc;
+  --badge-web: #0b7274;  --badge-web-soft: #dff2f2;
+
+  --radius: 12px;
+  --radius-sm: 6px;
+  --s-1: .25rem; --s-2: .5rem; --s-3: 1rem; --s-4: 1.5rem; --s-5: 2.5rem;
+  --font: 'Be Vietnam Pro', system-ui, sans-serif;
+}

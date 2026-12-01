@@ -1,0 +1,7 @@
+.rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rank-row { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: var(--s-2); align-items: baseline; padding: .35rem .5rem; border-radius: var(--radius-sm); }
+.rank-row.me { background: var(--primary-light); font-weight: 600; }
+.rank-no { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.rank-row:nth-child(-n+3) .rank-no { color: var(--primary); font-weight: 700; }
+.rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-val { color: var(--primary); font-weight: 600; font-variant-numeric: tabular-nums; }

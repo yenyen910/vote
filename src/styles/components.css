@@ -1,0 +1,35 @@
+/* Thành phần dùng chung: thẻ nhãn, thông báo, toast, hộp thoại, form */
+.tag { display: inline-block; padding: 0 .55rem; border-radius: 99px; font-size: .78rem; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.tag-fb { background: var(--badge-fb-soft); color: var(--badge-fb); }
+.tag-website { background: var(--badge-web-soft); color: var(--badge-web); }
+.tag-free, .tag-sent { background: var(--done-soft); color: var(--done); }
+.tag-assigned { background: var(--primary-light); color: var(--primary); }
+.tag-cooldown { background: var(--countdown-soft); color: var(--countdown); }
+.tag-error { background: var(--danger-soft); color: var(--danger); }
+.tag-none { background: var(--bg); color: var(--ink-soft); }
+
+.notice { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--ink-soft); font-size: .9rem; }
+.notice-err { background: var(--danger-soft); color: var(--danger); display: flex; gap: var(--s-2); align-items: center; justify-content: space-between; }
+
+#toasts { position: fixed; z-index: 100; right: var(--s-3); bottom: var(--s-3); display: grid; gap: var(--s-2); }
+.toast { padding: .6rem 1rem; border-radius: var(--radius-sm); background: var(--ink); color: #fff; font-size: .9rem; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.toast-err { background: var(--danger); }
+
+.dlg { border: 0; border-radius: var(--radius); padding: 0; width: min(94vw, 760px); max-height: 90dvh; color: var(--ink); }
+.dlg::backdrop { background: rgba(26, 30, 54, .5); }
+.dlg[open] { display: flex; flex-direction: column; }
+.dlg-head { display: flex; justify-content: space-between; align-items: center; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
+.dlg-head h2 { margin: 0; font-size: 1.1rem; }
+.dlg-body { padding: var(--s-4); overflow: auto; }
+.dlg-body p:first-child { margin-top: 0; }
+.dlg-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--line); }
+
+.form { display: grid; gap: var(--s-3); }
+.field { display: grid; gap: var(--s-1); }
+.field-label { font-weight: 600; font-size: .9rem; }
+.field-hint { font-size: .85rem; color: var(--ink-soft); font-weight: 400; }
+.inline { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.inline input { width: 7rem; }
+.bigcode { font-size: 2rem; font-weight: 700; letter-spacing: .3em; margin: var(--s-2) 0; color: var(--primary); }
+
+.check { display: flex; gap: var(--s-2); align-items: center; font-weight: 400; }
