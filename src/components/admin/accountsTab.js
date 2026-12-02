@@ -1,8 +1,7 @@
 import { h } from '../../utils/dom.js'
-import { downloadCsv } from '../../utils/csv.js'
-import { cooldownText, hoursText } from '../../utils/time.js'
+import { countdownClock, hoursText } from '../../utils/time.js'
 import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
-import { PAGE_SIZE, CSV_COLUMNS, DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
+import { PAGE_SIZE, DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
@@ -11,9 +10,8 @@ import { importAccountsFromFile } from './importAccounts.js'
 
 export function renderAccountsTab(el) {
   let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
-  const f = { q: '', type: '', state: '' }
+  const f = { type: '', state: '' }
 
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Tìm identifier…', oninput: () => { f.q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() } })
   const type = h('select', { class: 'input', 'aria-label': 'Lọc loại', onchange: () => { f.type = type.value; limit = PAGE_SIZE; renderTable() } },
     h('option', { value: '' }, 'Mọi loại'), ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l)))
   const state = h('select', { class: 'input', 'aria-label': 'Lọc trạng thái', onchange: () => { f.state = state.value; limit = PAGE_SIZE; renderTable() } },
@@ -25,15 +23,19 @@ export function renderAccountsTab(el) {
 
   el.append(
     h('div', { class: 'toolbar' },
-      search, type, state,
-      h('button', { class: 'btn btn-primary', onclick: () => openForm() }, 'Thêm tài khoản'),
-      h('button', { class: 'btn btn-ghost', onclick: () => file.click() }, 'Import CSV'),
-      h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('mau-tai-khoan.csv', [{ type: 'fb', identifier: 'tai-khoan-mau', secret_ref: 'ma-tham-chieu', cooldown_hours: '1' }], CSV_COLUMNS.accounts) }, 'Tải file mẫu'),
-      h('button', { class: 'btn btn-ghost', onclick: load }, 'Làm mới')),
+      type, state,
+      h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
+      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
     file, summary, box, more)
 
-  // Cập nhật chữ đếm ngược mỗi 30 giây
-  const tick = setInterval(() => el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = cooldownText(n.dataset.until) }), 1_000)
+  // Đếm ngược hh:mm:ss, cập nhật mỗi giây. Hết giờ thì chuyển sang "Sẵn sàng".
+  const tick = setInterval(() => {
+    const now = Date.now()
+    let expired = false
+    for (const a of rows) if (a.state === 'cooldown' && new Date(a.available_at) <= now) { a.state = 'free'; expired = true }
+    if (expired) return renderTable()
+    el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = countdownClock(n.dataset.until) })
+  }, 1000)
 
   async function onFile() {
     const fl = file.files[0]; file.value = ''
@@ -52,7 +54,7 @@ export function renderAccountsTab(el) {
   function stateCell(a) {
     if (a.state === 'assigned') return tag(`Đang làm: ${a.assigned_to}`, 'assigned')
     if (a.state === 'cooldown') {
-      const t = tag(cooldownText(a.available_at), 'cooldown')
+      const t = tag(countdownClock(a.available_at) || STATES.free, 'cooldown', 'Thời gian còn lại trước khi giao lại')
       t.dataset.until = a.available_at
       return t
     }
@@ -61,9 +63,7 @@ export function renderAccountsTab(el) {
   }
 
   function renderTable() {
-    const list = rows.filter((a) =>
-      (!f.type || a.type === f.type) && (!f.state || a.state === f.state) &&
-      (!f.q || a.identifier.toLowerCase().includes(f.q)))
+    const list = rows.filter((a) => (!f.type || a.type === f.type) && (!f.state || a.state === f.state))
     const shown = list.slice(0, limit)
     const n = (s) => rows.filter((a) => a.state === s).length
     summary.textContent = `Tổng ${rows.length} tài khoản: ${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} đang đếm ngược, ${n('off')} tạm khóa.`
