@@ -1,51 +1,18 @@
-/* Cân đối 2 nửa màn hình đăng nhập */
-.login-hero,
-.auth-brand {
-  display: flex;
-  flex-direction: column;
-  justify-content: center; /* Căn giữa theo chiều dọc thay vì dồn xuống đáy */
-  padding: clamp(2rem, 5vw, 4.5rem);
-}
+.login { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); }
 
-.login-hero h1,
-.auth-brand h1 {
-  font-size: clamp(2rem, 3.6vw, 3rem);
-  line-height: 1.18;
-  letter-spacing: -0.02em;
-  max-width: 14ch;
-  margin: 0 0 1rem;
+.login-brand {
+  background: var(--primary); color: #fff;
+  padding: clamp(2rem, 6vw, 5rem);
+  display: flex; flex-direction: column; justify-content: flex-end; gap: var(--s-2);
 }
+.login-brand h1 { margin: 0; font-size: clamp(2rem, 4.5vw, 3.5rem); line-height: 1.1; letter-spacing: -.02em; max-width: 12ch; }
+.login-brand p { margin: 0; color: #c9cfe8; max-width: 34ch; }
 
-.login-hero p,
-.auth-brand p {
-  font-size: 1rem;
-  line-height: 1.6;
-  max-width: 38ch;
-  opacity: 0.85;
-  margin: 0;
-}
+.login-form { display: flex; align-items: center; justify-content: center; padding: var(--s-4); }
+.login-form form { width: min(100%, 360px); display: grid; gap: var(--s-2); }
+#code { font-size: 1.5rem; font-weight: 600; letter-spacing: .25em; text-align: center; padding: .8rem; }
 
-/* Form nhập mã bên phải gọn gàng, đồng bộ chiều cao input và nút */
-.login-form,
-.auth-form {
-  width: 100%;
-  max-width: 360px;
-  display: grid;
-  gap: 0.75rem;
-}
-
-.login-form input,
-.auth-form input {
-  height: 46px;
-  padding: 0 0.9rem;
-  font-size: 1rem;
-  border-radius: 10px;
-}
-
-.login-form button,
-.auth-form button {
-  height: 46px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  border-radius: 10px;
+@media (max-width: 720px) {
+  .login { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .login-brand { justify-content: flex-start; padding: 2rem 1.5rem; }
 }
