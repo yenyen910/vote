@@ -9,6 +9,7 @@ const MASK = '••••••'
 function copyBtn(value, what) {
   const btn = h('button', {
     class: 'btn btn-outline btn-xs',
+    type: 'button',
     onclick: async () => {
       const ok = await copyText(value)
       toast(ok ? `Đã sao chép ${what}` : 'Không sao chép được', ok ? 'ok' : 'err')
@@ -18,12 +19,17 @@ function copyBtn(value, what) {
   return btn
 }
 
-// Thẻ gọn: dòng 1 = loại + tài khoản + Copy, dòng 2 = mật khẩu/ref (ẩn mặc định) + Hiện + Copy; Done bên phải
-export function accountCard(item, { busy, onDone }) {
+// Thẻ gọn: hỗ trợ cả nick kho tổng lẫn nội dung cá nhân (đầy đủ hoặc tên gợi nhớ)
+export function accountCard(item, { busy, onDone, onDelete }) {
+  const isAlias = item.type === 'alias'
+  const badge = isAlias
+    ? h('span', { class: 'badge' }, 'Cá nhân')
+    : typeBadge(item.type)
+
   const idRow = h('div', { class: 'line' },
-    typeBadge(item.type),
+    badge,
     h('span', { class: 'val', title: item.identifier }, item.identifier),
-    copyBtn(item.identifier, 'tài khoản'))
+    copyBtn(item.identifier, isAlias ? 'tên gợi nhớ' : 'tài khoản'))
 
   let secretRow = null
   if (item.secret_ref) {
@@ -37,7 +43,28 @@ export function accountCard(item, { busy, onDone }) {
       h('span', { class: 'lbl', title: 'Mật khẩu / ref' }, 'MK'), text, toggle, copyBtn(item.secret_ref, 'mật khẩu'))
   }
 
+  const actions = [
+    h('button', {
+      class: 'btn btn-done acc-done',
+      type: 'button',
+      disabled: busy,
+      onclick: () => onDone(item.id),
+    }, busy ? 'Đang lưu…' : 'Done'),
+  ]
+
+  if (onDelete) {
+    actions.push(
+      h('button', {
+        class: 'btn btn-ghost btn-xs',
+        type: 'button',
+        disabled: busy,
+        title: 'Xóa mục cá nhân này',
+        onclick: () => onDelete(item.id),
+      }, 'Xóa'),
+    )
+  }
+
   return h('article', { class: 'acc' },
     h('div', { class: 'acc-info' }, idRow, secretRow),
-    h('button', { class: 'btn btn-done acc-done', disabled: busy, onclick: () => onDone(item.id) }, busy ? 'Đang lưu…' : 'Done'))
+    h('div', { class: 'acc-actions' }, ...actions))
 }
