@@ -1,16 +1,35 @@
 import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
 
-// Khung chung: thanh trên (tên, vai trò, đăng xuất) + vùng nội dung
-export function renderShell(root, user, onLogout) {
+// Khung chung: thanh trên + vùng nội dung.
+// menu: [{ label, onClick }] là các mục hiện khi bấm vào tài khoản (luôn có thêm "Đăng xuất" ở cuối).
+export function renderShell(root, user, onLogout, menu = []) {
   const main = h('main', { class: 'page' })
-  root.append(
-    h('header', { class: 'topbar' },
-      h('strong', { class: 'brand' }, 'Bảng tin chung cư'),
-      h('div', { class: 'who' },
-        h('span', { class: 'who-name' }, user.name),
-        h('span', { class: 'role-tag' }, user.role === ROLES.ADMIN ? 'Admin' : 'Member'),
-        h('button', { class: 'btn btn-ghost', onclick: onLogout }, 'Đăng xuất'))),
-    main)
+
+  const item = (label, fn, cls = '') =>
+    h('button', { class: `menu-item ${cls}`, role: 'menuitem', onclick: () => { close(); fn() } }, label)
+  const pop = h('div', { class: 'menu', role: 'menu', hidden: true },
+    ...[...menu.map((m) => item(m.label, m.onClick)),
+      menu.length ? h('hr', { class: 'menu-sep' }) : null,
+      item('Đăng xuất', onLogout, 'menu-danger')].filter(Boolean))
+  const btn = h('button', { class: 'who-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (pop.hidden ? open() : close()) },
+    h('span', { class: 'avatar' }, user.name.trim().charAt(0).toUpperCase()),
+    h('span', { class: 'who-name' }, user.name),
+    h('span', { class: 'role-tag' }, user.role === ROLES.ADMIN ? 'Admin' : 'Member'),
+    h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
+  const who = h('div', { class: 'who' }, btn, pop)
+
+  const onDoc = (e) => { if (!who.contains(e.target)) close() }
+  const onKey = (e) => { if (e.key === 'Escape') close() }
+  function open() {
+    pop.hidden = false; btn.setAttribute('aria-expanded', 'true')
+    document.addEventListener('click', onDoc); document.addEventListener('keydown', onKey)
+  }
+  function close() {
+    pop.hidden = true; btn.setAttribute('aria-expanded', 'false')
+    document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey)
+  }
+
+  root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Bảng tin chung cư'), who), main)
   return { main }
 }
