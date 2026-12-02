@@ -28,7 +28,9 @@ export function createPersonalSection({ onStateChange }) {
     onclick: (e) => {
       e.stopPropagation()
       showForm = !showForm
+      if (showForm) expanded = true
       renderForm()
+      onStateChange(null) // cập nhật lại bodyWrap.hidden để bung khung ngay
     },
   }, '+ Thêm cá nhân')
 
@@ -150,7 +152,6 @@ export function createPersonalSection({ onStateChange }) {
     const coolingItems = allItems.filter((it) => !it.isReadyNow)
     const hasReady = readyItems.length > 0
 
-    // Tự động mở rộng khi chuyển từ cooldown -> có acc sẵn sàng; tự thu gọn khi toàn bộ vào cooldown
     if (lastHasReady !== hasReady) {
       expanded = hasReady
       lastHasReady = hasReady
@@ -159,6 +160,20 @@ export function createPersonalSection({ onStateChange }) {
     const isOpen = expanded || showForm
     arrowEl.textContent = isOpen ? '▼' : '▶'
     bodyWrap.hidden = !isOpen
+
+    if (allItems.length === 0) {
+      statusEl.textContent = '(Chưa có)'
+    } else if (hasReady) {
+      statusEl.textContent = `(${readyItems.length}/${allItems.length} sẵn sàng)`
+    } else {
+      const minRemain = Math.min(...coolingItems.map((it) => it.remainMs))
+      statusEl.textContent = `(Đang chờ ${coolingItems.length} — ${formatCountdown(minRemain)})`
+    }
+
+    if (!isOpen) {
+      listWrap.replaceChildren()
+      return hasReady
+    }
 
     if (allItems.length === 0) {
       if (showForm) {
@@ -171,19 +186,6 @@ export function createPersonalSection({ onStateChange }) {
       return hasReady
     }
 
-    if (!isOpen) {
-      listWrap.replaceChildren()
-      return hasReady
-    }
-
-    if (allItems.length === 0) {
-      listWrap.replaceChildren(
-        showForm ? null : h('p', { class: 'muted small-note' }, 'Chưa có tài khoản cá nhân. Bấm "+ Thêm cá nhân" để thêm.'),
-      )
-      return hasReady
-    }
-
-    // Sắp xếp: acc sẵn sàng lên trước, acc đang đếm ngược xếp sau
     const sorted = [...readyItems, ...coolingItems]
     const cards = sorted.map((it) =>
       accountCard(
