@@ -3,35 +3,41 @@ import { copyText } from '../utils/clipboard.js'
 import { typeBadge } from './badges.js'
 import { toast } from './toast.js'
 
-const MASK = '••••••••'
+const MASK = '••••••'
 
-// Một dòng thông tin: nhãn, giá trị, (nút Hiện/Ẩn nếu là bí mật), nút Copy
-function credRow(label, value, { secret = false } = {}) {
-  let shown = !secret
-  const text = h('span', { class: 'cred-value' }, secret ? MASK : value)
-  const toggle = secret && h('button', {
-    class: 'btn btn-ghost btn-sm', type: 'button',
-    onclick: () => { shown = !shown; text.textContent = shown ? value : MASK; toggle.textContent = shown ? 'Ẩn' : 'Hiện' },
-  }, 'Hiện')
-  const copy = h('button', {
-    class: 'btn btn-outline btn-sm',
+// Nút Copy nhỏ
+function copyBtn(value, what) {
+  const btn = h('button', {
+    class: 'btn btn-outline btn-xs',
     onclick: async () => {
       const ok = await copyText(value)
-      toast(ok ? `Đã sao chép ${label.toLowerCase()}` : 'Không sao chép được', ok ? 'ok' : 'err')
-      if (ok) { copy.textContent = 'Đã chép'; setTimeout(() => (copy.textContent = 'Copy'), 1500) }
+      toast(ok ? `Đã sao chép ${what}` : 'Không sao chép được', ok ? 'ok' : 'err')
+      if (ok) { btn.textContent = 'Đã chép'; setTimeout(() => (btn.textContent = 'Copy'), 1500) }
     },
   }, 'Copy')
-  return h('div', { class: 'cred' },
-    h('span', { class: 'cred-label' }, label), text, h('span', { class: 'cred-actions' }, toggle, copy))
+  return btn
 }
 
-// Một account được giao: loại, tài khoản, mật khẩu/ref (ẩn mặc định), nút Done
+// Thẻ gọn: dòng 1 = loại + tài khoản + Copy, dòng 2 = mật khẩu/ref (ẩn mặc định) + Hiện + Copy; Done bên phải
 export function accountCard(item, { busy, onDone }) {
-  return h('article', { class: 'card' },
-    h('header', { class: 'card-head' }, typeBadge(item.type)),
-    h('div', { class: 'creds' },
-      credRow('Tài khoản', item.identifier),
-      item.secret_ref ? credRow('Mật khẩu / ref', item.secret_ref, { secret: true }) : null),
-    h('footer', { class: 'card-actions' },
-      h('button', { class: 'btn btn-done', disabled: busy, onclick: () => onDone(item.id) }, busy ? 'Đang lưu…' : 'Done')))
+  const idRow = h('div', { class: 'line' },
+    typeBadge(item.type),
+    h('span', { class: 'val', title: item.identifier }, item.identifier),
+    copyBtn(item.identifier, 'tài khoản'))
+
+  let secretRow = null
+  if (item.secret_ref) {
+    let shown = false
+    const text = h('span', { class: 'val' }, MASK)
+    const toggle = h('button', {
+      class: 'btn btn-ghost btn-xs', type: 'button',
+      onclick: () => { shown = !shown; text.textContent = shown ? item.secret_ref : MASK; toggle.textContent = shown ? 'Ẩn' : 'Hiện' },
+    }, 'Hiện')
+    secretRow = h('div', { class: 'line' },
+      h('span', { class: 'lbl', title: 'Mật khẩu / ref' }, 'MK'), text, toggle, copyBtn(item.secret_ref, 'mật khẩu'))
+  }
+
+  return h('article', { class: 'acc' },
+    h('div', { class: 'acc-info' }, idRow, secretRow),
+    h('button', { class: 'btn btn-done acc-done', disabled: busy, onclick: () => onDone(item.id) }, busy ? '…' : 'Done'))
 }
