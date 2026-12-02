@@ -1,22 +1,15 @@
 /* Cột tài khoản (phải): phần quan trọng nhất của trang */
-.col-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--s-3); }
+.col-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--s-2); }
 .col-head .col-title { margin: 0; }
 .count { color: var(--ink-soft); font-variant-numeric: tabular-nums; font-weight: 600; }
 
-.cards { display: grid; gap: var(--s-3); }
-.card { display: grid; gap: var(--s-2); padding: var(--s-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.card-head { display: flex; align-items: center; gap: var(--s-2); }
-.card-title { margin: 0; font-size: 1rem; font-weight: 600; }
-.creds { display: grid; gap: var(--s-2); }
-.cred { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: var(--s-2); align-items: center; background: var(--primary-soft); border-radius: var(--radius-sm); padding: var(--s-2) var(--s-3); }
-.cred-label { font-size: .8rem; font-weight: 600; color: var(--ink-soft); }
-.cred-value { font: 500 .95rem ui-monospace, monospace; overflow-wrap: anywhere; }
-.cred-actions { display: flex; gap: var(--s-1); }
-.card-actions { display: flex; gap: var(--s-2); }
-.card-actions .btn { flex: 1; }
+.cards { display: grid; gap: var(--s-2); }
 
-@media (max-width: 760px) {
-  .card-actions .btn { min-height: 46px; }
-  .cred { grid-template-columns: minmax(0, 1fr) auto; }
-  .cred-label { grid-column: 1 / -1; }
-}
+/* Thẻ gọn: thông tin bên trái, nút Done bên phải */
+.acc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); padding: .5rem .5rem .5rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.acc-info { display: grid; gap: .3rem; min-width: 0; align-content: center; }
+.line { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.val { flex: 1; min-width: 0; font: 500 .9rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lbl { font-size: .7rem; font-weight: 700; color: var(--ink-soft); background: var(--primary-soft); border-radius: 4px; padding: 0 .4rem; }
+.btn-xs { padding: .15rem .5rem; font-size: .78rem; }
+.acc-done { min-width: 4.2rem; padding: 0 var(--s-2); }
