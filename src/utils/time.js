@@ -1,12 +1,10 @@
 const pad = (n) => String(n).padStart(2, '0')
 
-export function cooldownText(iso) {
-  const sec = Math.floor((new Date(iso) - Date.now()) / 1000)
-  if (Number.isNaN(sec) || sec <= 0) return 'Sẵn sàng'
-  const hr = Math.floor(sec / 3600)
-  const mi = Math.floor((sec % 3600) / 60)
-  const s = sec % 60
-  return `Còn ${pad(hr)}:${pad(mi)}:${pad(s)}`
+// Thời gian còn lại tới mốc iso, dạng hh:mm:ss (giờ có thể > 24). Trả '' khi đã hết.
+export function countdownClock(iso) {
+  const s = Math.floor((new Date(iso) - Date.now()) / 1000)
+  if (s <= 0) return ''
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`
 }
 
 // 24 -> "1 ngày", 36 -> "36 giờ"
