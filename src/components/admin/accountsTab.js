@@ -8,9 +8,75 @@ import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
 import { importAccountsFromFile } from './importAccounts.js'
 
+const MAX_DAILY_RUNS = 6
+
+function vnDateStr(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(d)
+}
+
+function shortDateLabel(dateStr) {
+  const [, m, d] = dateStr.split('-')
+  return `${d}/${m}`
+}
+
+function formatTimeVN(iso) {
+  if (!iso) return '—'
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(iso))
+}
+
 export function renderAccountsTab(el) {
   let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
-  const f = { type: '', state: '' }
+  const f = { type: '', state: '', date: vnDateStr(0) }
+
+  // Thanh tab chọn ngày
+  const dateBar = h('div', { class: 'toolbar', style: 'margin-bottom:8px;flex-wrap:wrap;gap:6px;' })
+  const datePicker = h('input', {
+    type: 'date',
+    class: 'input',
+    style: 'width:auto;',
+    value: f.date,
+    'aria-label': 'Chọn ngày xem lịch sử',
+    onchange: () => {
+      if (!datePicker.value) return
+      f.date = datePicker.value
+      limit = PAGE_SIZE
+      renderDateBar()
+      load()
+    },
+  })
+
+  function renderDateBar() {
+    const today = vnDateStr(0)
+    const presets = [
+      { label: `Hôm nay (${shortDateLabel(today)})`, val: today },
+      { label: `Hôm qua (${shortDateLabel(vnDateStr(-1))})`, val: vnDateStr(-1) },
+      { label: shortDateLabel(vnDateStr(-2)), val: vnDateStr(-2) },
+    ]
+    datePicker.value = f.date
+    dateBar.replaceChildren(
+      ...presets.map((p) =>
+        h('button', {
+          type: 'button',
+          class: `btn btn-sm ${f.date === p.val ? 'btn-primary' : 'btn-ghost'}`,
+          onclick: () => {
+            if (f.date === p.val) return
+            f.date = p.val
+            limit = PAGE_SIZE
+            renderDateBar()
+            load()
+          },
+        }, p.label),
+      ),
+      datePicker,
+    )
+  }
 
   const type = h('select', { class: 'input', 'aria-label': 'Lọc loại', onchange: () => { f.type = type.value; limit = PAGE_SIZE; renderTable() } },
     h('option', { value: '' }, 'Mọi loại'), ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l)))
@@ -22,11 +88,14 @@ export function renderAccountsTab(el) {
   const more = h('button', { class: 'btn btn-ghost more', onclick: () => { limit += PAGE_SIZE; renderTable() } }, 'Hiện thêm')
 
   el.append(
+    dateBar,
     h('div', { class: 'toolbar' },
       type, state,
       h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
       h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
     file, summary, box, more)
+
+  renderDateBar()
 
   // Đếm ngược hh:mm:ss, cập nhật mỗi giây. Hết giờ thì chuyển sang "Sẵn sàng".
   const tick = setInterval(() => {
@@ -44,7 +113,7 @@ export function renderAccountsTab(el) {
 
   async function load() {
     try {
-      const [list, settings] = await Promise.all([listAccounts(), getSettings()])
+      const [list, settings] = await Promise.all([listAccounts(f.date), getSettings()])
       rows = list
       defaultHours = Number(settings.default_cooldown_hours) || DEFAULT_COOLDOWN_HOURS
       renderTable()
@@ -62,21 +131,102 @@ export function renderAccountsTab(el) {
     return tag(STATES.free, 'free')
   }
 
+  function progressCell(a) {
+    const recs = a.records || []
+    const isToday = f.date === vnDateStr(0)
+    const isWorking = isToday && a.state === 'assigned'
+    const totalSlots = Math.max(MAX_DAILY_RUNS, recs.length + (isWorking ? 1 : 0))
+
+    const badges = Array.from({ length: totalSlots }, (_, idx) => {
+      const rec = recs[idx]
+      const runNum = idx + 1
+      if (rec) {
+        return h('span', {
+          title: `Lần ${runNum}: ${rec.member_name} • ${formatTimeVN(rec.completed_at)}`,
+          style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;',
+        }, `L${runNum} ✓`)
+      }
+      if (isWorking && idx === recs.length) {
+        return h('span', {
+          title: `Lần ${runNum}: Đang làm (${a.assigned_to})`,
+          style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#fef9c3;color:#854d0e;',
+        }, `L${runNum} ⏳`)
+      }
+      return h('span', {
+        title: `Lần ${runNum}: Chưa có`,
+        style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;background:#f1f5f9;color:#94a3b8;',
+      }, `L${runNum}`)
+    })
+
+    return h('div', {
+      style: 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;cursor:pointer;',
+      title: 'Bấm để xem chi tiết từng lần Done trong ngày',
+      onclick: () => openHistory(a),
+    },
+      ...badges,
+      h('span', { class: 'muted', style: 'font-size:12px;margin-left:4px;' }, `(${recs.length}/${MAX_DAILY_RUNS})`),
+    )
+  }
+
+  function openHistory(a) {
+    const recs = a.records || []
+    const isToday = f.date === vnDateStr(0)
+    const isWorking = isToday && a.state === 'assigned'
+    const totalSlots = Math.max(MAX_DAILY_RUNS, recs.length + (isWorking ? 1 : 0))
+
+    const tableRows = Array.from({ length: totalSlots }, (_, idx) => {
+      const rec = recs[idx]
+      const runNum = idx + 1
+      if (rec) {
+        return h('tr', {},
+          h('td', {}, h('strong', {}, `Lần ${runNum}`)),
+          h('td', {}, rec.member_name),
+          h('td', {}, formatTimeVN(rec.completed_at)),
+        )
+      }
+      if (isWorking && idx === recs.length) {
+        return h('tr', {},
+          h('td', {}, h('strong', {}, `Lần ${runNum}`)),
+          h('td', {}, tag(`Đang làm: ${a.assigned_to}`, 'assigned')),
+          h('td', { class: 'muted' }, '—'),
+        )
+      }
+      return h('tr', {},
+        h('td', { class: 'muted' }, `Lần ${runNum}`),
+        h('td', { class: 'muted' }, 'Chưa có'),
+        h('td', { class: 'muted' }, '—'),
+      )
+    })
+
+    openDialog(
+      `Lịch sử ngày ${shortDateLabel(f.date)} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
+      h('div', { class: 'table-wrap' },
+        h('table', { class: 'table' },
+          h('thead', {}, h('tr', {}, ...['Lần', 'Member thực hiện', 'Giờ bấm Done'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, tableRows),
+        ),
+      ),
+      [],
+    )
+  }
+
   function renderTable() {
     const list = rows.filter((a) => (!f.type || a.type === f.type) && (!f.state || a.state === f.state))
     const shown = list.slice(0, limit)
     const n = (s) => rows.filter((a) => a.state === s).length
-    summary.textContent = `Tổng ${rows.length} tài khoản: ${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} đang đếm ngược, ${n('off')} tạm khóa.`
+    const totalDoneToday = rows.reduce((sum, a) => sum + (a.records?.length || 0), 0)
+    summary.textContent = `Tổng ${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa) • Ngày ${shortDateLabel(f.date)}: đã xong ${totalDoneToday}/${rows.length * MAX_DAILY_RUNS} lượt.`
     more.hidden = list.length <= limit
 
     box.replaceChildren(h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Trạng thái', 'Chu kỳ', ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Trạng thái', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, shown.map((a) => h('tr', {},
         h('td', {}, typeBadge(a.type)),
         h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
         h('td', {}, stateCell(a)),
-        h('td', {}, hoursText(a.cooldown_hours)),
+        h('td', {}, progressCell(a)),
         h('td', { class: 'row-actions' },
+          h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
           h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
           h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(a) }, 'Xóa')))))))
   }
