@@ -1,4 +1,3 @@
-// Gửi mã qua email bằng Edge Function `send-codes` (key Resend nằm ở server, không lộ ra trình duyệt)
 import { supabase } from '../config/supabase.js'
 import { MAIL_CHUNK } from '../config/constants.js'
 import { getCode } from './session.js'
@@ -12,7 +11,19 @@ export async function sendCodes(userIds, onProgress) {
       body: { code: getCode(), user_ids: ids },
     })
     if (error || data?.error) {
-      const msg = data?.error || 'Không gọi được dịch vụ gửi email'
+      let detail = data?.error
+      if (!detail && error?.context) {
+        try {
+          const text = await error.context.text()
+          try {
+            const parsed = JSON.parse(text)
+            detail = parsed?.error || parsed?.message || text
+          } catch {
+            detail = text
+          }
+        } catch {}
+      }
+      const msg = detail || error?.message || 'Không gọi được dịch vụ gửi email'
       ids.forEach((id) => results.push({ id, status: 'error', error: msg }))
     } else results.push(...data.results)
     onProgress?.(Math.min(i + MAIL_CHUNK, userIds.length), userIds.length)
