@@ -1,10 +1,27 @@
 import { rpcAuthed } from './api.js'
 
-export const getMyAccounts = (type = 'all') => rpcAuthed('get_my_accounts', { p_type: type })
-export const startSession = (type = 'all') => rpcAuthed('start_session', { p_type: type })
+async function attachNextAvailable(state, type = 'all') {
+  if (!state || !state.is_active || (state.accounts && state.accounts.length > 0)) {
+    return { ...state, next_available_at: null }
+  }
+  try {
+    const nextAvailableAt = await rpcAuthed('get_next_shared_available', { p_type: type })
+    return { ...state, next_available_at: nextAvailableAt || null }
+  } catch {
+    return { ...state, next_available_at: null }
+  }
+}
+
+export const getMyAccounts = async (type = 'all') =>
+  attachNextAvailable(await rpcAuthed('get_my_accounts', { p_type: type }), type)
+
+export const startSession = async (type = 'all') =>
+  attachNextAvailable(await rpcAuthed('start_session', { p_type: type }), type)
+
 export const stopSession = () => rpcAuthed('stop_session')
-export const completeAccount = (accountId, type = 'all') =>
-  rpcAuthed('complete_account', { p_account_id: accountId, p_type: type })
+
+export const completeAccount = async (accountId, type = 'all') =>
+  attachNextAvailable(await rpcAuthed('complete_account', { p_account_id: accountId, p_type: type }), type)
 
 export const addPersonalAccount = ({ type = '', identifier = '', secretRef = '' }) =>
   rpcAuthed('add_personal_account', {
