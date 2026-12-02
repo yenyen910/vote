@@ -39,5 +39,5 @@ export function accountCard(item, { busy, onDone }) {
 
   return h('article', { class: 'acc' },
     h('div', { class: 'acc-info' }, idRow, secretRow),
-    h('button', { class: 'btn btn-done acc-done', disabled: busy, onclick: () => onDone(item.id) }, busy ? '…' : 'Done'))
+    h('button', { class: 'btn btn-done acc-done', disabled: busy, onclick: () => onDone(item.id) }, busy ? 'Đang lưu…' : 'Done'))
 }
