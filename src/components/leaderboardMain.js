@@ -7,7 +7,7 @@ import { rankList } from './rankList.js'
 // BXH chính (giữa): lấy từ API của web khác. URL do admin đặt trong tab Cài đặt.
 export function mountLeaderboardMain(el) {
   const body = h('div', {}, h('p', { class: 'muted' }, 'Đang tải…'))
-  el.append(h('h2', { class: 'col-title' }, 'Bảng xếp hạng'), body)
+  el.append(h('h2', { class: 'col-title' }, 'BXH Weyoung 2026'), body)
 
   const show = (node) => body.replaceChildren(node)
 
