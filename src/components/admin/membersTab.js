@@ -26,10 +26,8 @@ export function renderMembersTab(el) {
   el.append(
     h('div', { class: 'toolbar' },
       search,
-      h('button', { class: 'btn btn-primary', onclick: openAdd }, 'Thêm thành viên'),
-      h('button', { class: 'btn btn-ghost', onclick: () => file.click() }, 'Import CSV'),
-      h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('mau-thanh-vien.csv', [{ name: 'Nguyễn Văn A', zalo: '0900000000', email: 'a@example.com', thread: '@a', role: 'member' }], CSV_COLUMNS.members) }, 'Tải file mẫu'),
-      h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('thanh-vien.csv', users, [...CSV_COLUMNS.members, 'code']) }, 'Xuất kèm mã')),
+      h('button', { class: 'btn btn-primary btn-plus', title: 'Thêm thành viên', 'aria-label': 'Thêm thành viên', onclick: openAdd }, '+'),
+      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, zalo, email, thread, role', onclick: () => file.click() }, 'Import CSV'),
     h('div', { class: 'toolbar' }, h('span', { class: 'muted' }, 'Gửi mã qua email cho:'), target,
       h('button', { class: 'btn btn-outline', onclick: () => sendMail() }, 'Gửi mã')),
     file, summary, box, more)
