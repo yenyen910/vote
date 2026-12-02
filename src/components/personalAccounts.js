@@ -161,12 +161,14 @@ export function createPersonalSection({ onStateChange }) {
     bodyWrap.hidden = !isOpen
 
     if (allItems.length === 0) {
-      statusEl.textContent = '(Chưa có)'
-    } else if (hasReady) {
-      statusEl.textContent = `(${readyItems.length}/${allItems.length} sẵn sàng)`
-    } else {
-      const minRemain = Math.min(...coolingItems.map((it) => it.remainMs))
-      statusEl.textContent = `(Đang chờ ${coolingItems.length} — ${formatCountdown(minRemain)})`
+      if (showForm) {
+        listWrap.replaceChildren()
+      } else {
+        listWrap.replaceChildren(
+          h('p', { class: 'muted small-note' }, 'Chưa có tài khoản cá nhân. Bấm "+ Thêm cá nhân" để thêm.'),
+        )
+      }
+      return hasReady
     }
 
     if (!isOpen) {
