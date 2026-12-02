@@ -7,7 +7,7 @@ export async function sendCodes(userIds, onProgress) {
   const results = []
   for (let i = 0; i < userIds.length; i += MAIL_CHUNK) {
     const ids = userIds.slice(i, i + MAIL_CHUNK)
-    const { data, error } = await supabase.functions.invoke('send-codes', {
+    const { data, error } = await supabase.functions.invoke('smooth-handler', {
       body: { code: getCode(), user_ids: ids },
     })
     if (error || data?.error) {
