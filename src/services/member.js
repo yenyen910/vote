@@ -5,11 +5,11 @@ export const startSession = () => rpcAuthed('start_session')
 export const stopSession = () => rpcAuthed('stop_session')
 export const completeAccount = (accountId) => rpcAuthed('complete_account', { p_account_id: accountId })
 
-export const addPersonalAccount = ({ mode, type = 'gmail', label = '', identifier = '', secretRef = '' }) =>
+export const addPersonalAccount = ({ type = '', identifier = '', secretRef = '' }) =>
   rpcAuthed('add_personal_account', {
-    p_mode: mode,
+    p_mode: 'full',
     p_type: type,
-    p_label: label,
+    p_label: '',
     p_identifier: identifier,
     p_secret_ref: secretRef,
   })
