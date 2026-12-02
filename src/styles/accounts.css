@@ -14,28 +14,53 @@
 .box-title { margin: 0; font-size: .95rem; font-weight: 700; }
 .box-meta { color: var(--ink-soft); font-size: .82rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 
+/* Thanh chuyển tab trong Khung chung */
+.shared-tabs { display: grid; border-bottom: 1px solid var(--line); background: var(--bg, #f8fafc); }
+.shared-tab { padding: .5rem .4rem; border: 0; border-bottom: 2px solid transparent; background: transparent; font: 600 .85rem inherit; color: var(--ink-soft); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shared-tab.is-active { color: var(--primary, #2563eb); border-bottom-color: var(--primary, #2563eb); background: var(--surface); }
+
 .box-body { padding: .65rem .75rem; display: grid; gap: var(--s-2); }
 .box-body[hidden] { display: none; }
 
 .cards { display: grid; gap: var(--s-2); }
 
 /* Form thêm nội dung cá nhân */
-.personal-form { display: grid; gap: .45rem; padding: .6rem; background: var(--bg, #f8fafc); border: 1px dashed var(--line); border-radius: var(--radius); }
+.personal-form { display: grid; gap: .5rem; padding: .65rem; background: var(--bg, #f8fafc); border: 1px dashed var(--line); border-radius: var(--radius); }
 .personal-form-actions { display: flex; justify-content: flex-end; gap: .4rem; }
 .small-note { margin: 0; font-size: .85rem; }
 
 /* Thẻ gọn: thông tin ở trên, nút Done (và Xóa nếu là mục cá nhân) nằm dưới */
-.acc { display: grid; gap: .4rem; padding: .5rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.acc { display: grid; gap: .45rem; padding: .55rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .acc-cooling { opacity: .82; background: var(--bg, #f8fafc); }
-.acc-info { display: grid; gap: .3rem; min-width: 0; align-content: center; }
-.line { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.acc-info { display: grid; gap: .35rem; min-width: 0; align-content: center; }
+.line { display: flex; align-items: center; gap: .45rem; min-width: 0; }
 .val { flex: 1; min-width: 0; font: 500 .9rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lbl { font-size: .7rem; font-weight: 700; color: var(--ink-soft); background: var(--primary-soft); border-radius: 4px; padding: 0 .4rem; }
 .btn-xs { padding: .15rem .5rem; font-size: .78rem; }
 
-.acc-actions { display: flex; align-items: stretch; gap: .4rem; }
-.acc-done { flex: 1; width: 100%; padding: .3rem var(--s-2); font-variant-numeric: tabular-nums; }
+.acc-actions { display: flex; align-items: stretch; gap: .45rem; }
+.acc-done { flex: 1; width: 100%; padding: .35rem var(--s-2); font-variant-numeric: tabular-nums; }
 
+/* Tối ưu riêng cho màn hình điện thoại (Mobile) */
 @media (max-width: 760px) {
-  .acc-done, .acc-actions .btn-xs { min-height: 40px; }
+  .box-head { padding: .6rem; }
+  .box-body { padding: .55rem; }
+
+  /* Nút Bắt đầu / Dừng tách đều 2 nửa chiều ngang khi xuống dòng trên màn hình hẹp */
+  .work-box-shared .col-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin-top: .25rem; }
+  .work-box-shared .col-actions .btn { min-height: 38px; justify-content: center; }
+
+  /* Thanh tab cao dễ chạm ngón cái */
+  .shared-tab { min-height: 40px; font-size: .88rem; }
+
+  /* Ô nhập liệu 16px ngăn trình duyệt iOS/Android tự động zoom màn hình khi gõ */
+  .personal-form .input,
+  .personal-form select { font-size: 16px; min-height: 42px; }
+  .personal-form-actions .btn { width: 100%; min-height: 42px; }
+
+  /* Vùng chạm thẻ tài khoản thoải mái (42px), tách nút Hiện và Copy không bấm nhầm */
+  .line { gap: .5rem; }
+  .line .btn-xs { min-height: 32px; padding: .25rem .65rem; font-size: .82rem; }
+  .acc-done,
+  .acc-actions .btn-xs { min-height: 42px; font-size: .92rem; }
 }
