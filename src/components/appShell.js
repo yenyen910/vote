@@ -30,6 +30,6 @@ export function renderShell(root, user, onLogout, menu = []) {
     document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey)
   }
 
-  root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Bảng tin chung cư'), who), main)
+  root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Đại hội Cổ Đông'), who), main)
   return { main }
 }
