@@ -1,5 +1,6 @@
 import { h } from '../utils/dom.js'
 import { poll } from '../utils/poll.js'
+import { countdownClock } from '../utils/time.js'
 import { getMyAccounts, startSession, stopSession, completeAccount } from '../services/member.js'
 import { onAccountsChanged } from '../services/realtime.js'
 import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
@@ -83,7 +84,10 @@ export function mountAccountList(el) {
       sharedList.replaceChildren(error
         ? h('div', { class: 'notice notice-err' }, error, h('button', { class: 'btn btn-ghost btn-sm', onclick: load }, 'Thử lại'))
         : h('p', { class: 'muted' }, 'Đang tải…'))
-      layout.replaceChildren(sharedBox, personal.root)
+      if (prevHasReadyPersonal !== false) {
+        layout.replaceChildren(sharedBox, personal.root)
+        prevHasReadyPersonal = false
+      }
       return
     }
 
@@ -92,16 +96,18 @@ export function mountAccountList(el) {
     if (isActive && prevHasReadyPersonal === false && hasReadyPersonal === true) {
       load()
     }
-    prevHasReadyPersonal = hasReadyPersonal
 
-    if (hasReadyPersonal) {
-      layout.replaceChildren(personal.root, sharedBox)
-    } else {
-      layout.replaceChildren(sharedBox, personal.root)
+    if (prevHasReadyPersonal !== hasReadyPersonal) {
+      if (hasReadyPersonal) {
+        layout.replaceChildren(personal.root, sharedBox)
+      } else {
+        layout.replaceChildren(sharedBox, personal.root)
+      }
+      prevHasReadyPersonal = hasReadyPersonal
     }
 
     if (!isActive) {
-      count.textContent = '(Đang dừng)'
+      count.textContent = '(Tạm dừng)'
       sharedList.replaceChildren(
         h('p', { class: 'notice' }, 'Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc.'),
       )
@@ -109,7 +115,7 @@ export function mountAccountList(el) {
     }
 
     if (hasReadyPersonal) {
-      count.textContent = '(Chờ cá nhân)'
+      count.textContent = '(Chờ xong acc cá nhân)'
       sharedList.replaceChildren(
         h('p', { class: 'notice' }, 'Đang ưu tiên hoàn thành tài khoản cá nhân ở khung trên…'),
       )
@@ -119,9 +125,19 @@ export function mountAccountList(el) {
     count.textContent = `(${items.length}/${PER_MEMBER})`
     const nodes = items.map((it) => accountCard(it, { busy: busy.has(it.id), onDone: done }))
     if (items.length < PER_MEMBER) {
-      nodes.push(h('p', { class: 'notice' }, items.length
-        ? `Đang có ${items.length}/${PER_MEMBER} tài khoản. Kho tạm hết, tài khoản mới sẽ tự hiện khi có.`
-        : 'Chưa có tài khoản để giao. Tài khoản mới sẽ tự hiện khi admin thêm hoặc hết thời gian đếm ngược.'))
+      if (items.length > 0) {
+        nodes.push(h('p', { class: 'notice' }, `Đang có ${items.length}/${PER_MEMBER} tài khoản. Kho acc tạm hết, tài khoản mới sẽ tự hiện khi có.`))
+      } else if (state?.next_available_at) {
+        const remain = countdownClock(state.next_available_at)
+        const clockSpan = h('strong', { 'data-next-until': state.next_available_at }, remain || '00:00:00')
+        nodes.push(
+          h('p', { class: 'notice' }, 'Tất cả tài khoản đều đang cooldown. Tài khoản gần nhất mở lại sau: ', clockSpan),
+        )
+      } else {
+        nodes.push(
+          h('p', { class: 'notice' }, 'Chưa có tài khoản để giao. Tài khoản mới sẽ tự hiện khi admin thêm hoặc hết thời gian đếm ngược.'),
+        )
+      }
     }
     sharedList.replaceChildren(...nodes)
   }
@@ -183,6 +199,16 @@ export function mountAccountList(el) {
 
   const ticker = setInterval(() => {
     if (state?.personal_accounts?.length) render()
+
+    const nextEl = sharedList.querySelector('[data-next-until]')
+    if (nextEl) {
+      const remain = countdownClock(nextEl.dataset.nextUntil)
+      if (!remain) {
+        load()
+      } else {
+        nextEl.textContent = remain
+      }
+    }
   }, 1000)
 
   const stops = [
