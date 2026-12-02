@@ -5,11 +5,13 @@
 
 .cards { display: grid; gap: var(--s-2); }
 
-/* Thẻ gọn: thông tin bên trái, nút Done bên phải */
-.acc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); padding: .5rem .5rem .5rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+/* Thẻ gọn: thông tin ở trên, nút Done nằm dưới */
+.acc { display: grid; gap: .4rem; padding: .5rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .acc-info { display: grid; gap: .3rem; min-width: 0; align-content: center; }
 .line { display: flex; align-items: center; gap: .4rem; min-width: 0; }
 .val { flex: 1; min-width: 0; font: 500 .9rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lbl { font-size: .7rem; font-weight: 700; color: var(--ink-soft); background: var(--primary-soft); border-radius: 4px; padding: 0 .4rem; }
 .btn-xs { padding: .15rem .5rem; font-size: .78rem; }
-.acc-done { min-width: 4.2rem; padding: 0 var(--s-2); }
+.acc-done { width: 100%; padding: .3rem var(--s-2); }
+
+@media (max-width: 760px) { .acc-done { min-height: 40px; } }
