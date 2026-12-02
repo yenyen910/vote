@@ -2,16 +2,23 @@ import { h } from '../utils/dom.js'
 import { poll } from '../utils/poll.js'
 import { getMyAccounts, startSession, stopSession, completeAccount } from '../services/member.js'
 import { onAccountsChanged } from '../services/realtime.js'
-import { PER_MEMBER, POLL, EVENTS, USE_REALTIME } from '../config/constants.js'
+import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
 import { toast } from './toast.js'
 
-// Cột tài khoản của tôi: 2 khung (Cá nhân & Chung) tự động đảo vị trí ưu tiên.
+// Cột tài khoản của tôi: 2 khung (Cá nhân & Chung) tự động đảo vị trí ưu tiên + chia tab theo type.
 export function mountAccountList(el) {
+  const hasTabs = SHARED_TABS.length > 0
+  let activeType = hasTabs ? SHARED_TABS[0].id : 'all'
+
   const count = h('span', { class: 'box-meta' })
   const startBtn = h('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: handleStart }, '▶ Bắt đầu')
   const stopBtn = h('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: handleStop }, '⏹ Dừng')
+  const tabBar = h('div', {
+    class: 'shared-tabs',
+    style: hasTabs ? `grid-template-columns: repeat(${SHARED_TABS.length}, 1fr)` : '',
+  })
   const sharedList = h('div', { class: 'cards' })
 
   const sharedBox = h('section', { class: 'work-box work-box-shared' },
@@ -19,6 +26,7 @@ export function mountAccountList(el) {
       h('div', { class: 'box-head-left' }, h('h3', { class: 'box-title' }, 'Khung chung'), count),
       h('div', { class: 'col-actions' }, startBtn, stopBtn),
     ),
+    ...(hasTabs ? [tabBar] : []),
     h('div', { class: 'box-body' }, sharedList),
   )
 
@@ -43,7 +51,27 @@ export function mountAccountList(el) {
     layout,
   )
 
+  function renderTabs() {
+    if (!hasTabs) return
+    tabBar.replaceChildren(
+      ...SHARED_TABS.map((t) =>
+        h('button', {
+          type: 'button',
+          class: `shared-tab ${activeType === t.id ? 'is-active' : ''}`,
+          onclick: () => {
+            if (activeType === t.id) return
+            activeType = t.id
+            state = null
+            render()
+            load()
+          },
+        }, t.label),
+      ),
+    )
+  }
+
   function render() {
+    renderTabs()
     const isActive = Boolean(state?.is_active)
     const items = state?.accounts || []
 
@@ -61,13 +89,11 @@ export function mountAccountList(el) {
 
     const hasReadyPersonal = personal.render(state)
 
-    // Nếu đang Bắt đầu và có acc cá nhân vừa hết cooldown (chuyển từ false -> true) -> gọi load() để đồng bộ
     if (isActive && prevHasReadyPersonal === false && hasReadyPersonal === true) {
       load()
     }
     prevHasReadyPersonal = hasReadyPersonal
 
-    // Đảo vị trí 2 khung: có acc cá nhân sẵn sàng -> Khung Cá nhân lên trên; ngược lại -> Khung Chung lên trên
     if (hasReadyPersonal) {
       layout.replaceChildren(personal.root, sharedBox)
     } else {
@@ -102,7 +128,7 @@ export function mountAccountList(el) {
 
   async function load() {
     try {
-      state = await getMyAccounts()
+      state = await getMyAccounts(activeType)
       error = ''
     } catch (e) {
       if (!state) error = e.message
@@ -115,7 +141,7 @@ export function mountAccountList(el) {
     toggling = true
     render()
     try {
-      state = await startSession()
+      state = await startSession(activeType)
       error = ''
     } catch (e) {
       toast(e.message, 'err')
@@ -144,7 +170,7 @@ export function mountAccountList(el) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id)
+      state = await completeAccount(id, activeType)
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
     } catch (e) {
       toast(e.message, 'err')
@@ -155,7 +181,6 @@ export function mountAccountList(el) {
 
   render()
 
-  // Cập nhật đồng hồ đếm ngược mỗi 1 giây khi member có acc cá nhân đang cooldown
   const ticker = setInterval(() => {
     if (state?.personal_accounts?.length) render()
   }, 1000)
