@@ -28,6 +28,7 @@ export function renderMembersTab(el) {
       search,
       h('button', { class: 'btn btn-primary btn-plus', title: 'Thêm thành viên', 'aria-label': 'Thêm thành viên', onclick: openAdd }, '+'),
       h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, zalo, email, thread, role', onclick: () => file.click() }, 'Import CSV'),
+      h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('thanh-vien.csv', users, [...CSV_COLUMNS.members, 'code']) }, 'Xuất kèm mã')),
     h('div', { class: 'toolbar' }, h('span', { class: 'muted' }, 'Gửi mã qua email cho:'), target,
       h('button', { class: 'btn btn-outline', onclick: () => sendMail() }, 'Gửi mã')),
     file, summary, box, more)
