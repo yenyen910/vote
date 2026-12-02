@@ -1,110 +1,30 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
-import nodemailer from "npm:nodemailer@6.9.13"
+import { h } from '../../utils/dom.js'
+import { sendCodes } from '../../services/mail.js'
+import { toast } from '../toast.js'
+import { openDialog } from '../dialog.js'
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-}
+// Gửi mã đăng nhập qua email cho danh sách users [{id, name, email}]; onFinish() để tải lại bảng
+export function sendCodesFlow(users, onFinish) {
+  const targets = users.filter((u) => u.email)
+  if (!targets.length) return toast('Không có ai có email để gửi', 'err')
+  const skipped = users.length - targets.length
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders })
+  const status = h('p', {}, `Gửi mã Cổ Đông tới ${targets.length} người${skipped ? ` (bỏ qua ${skipped} người chưa có email)` : ''}.`)
+  const body = h('div', {}, status, h('p', { class: 'muted' }, 'Mỗi email gồm tên và mã tham gia đại hội của người nhận.'))
+  const close = h('button', { class: 'btn btn-ghost', onclick: () => d.close() }, 'Đóng')
+  const go = h('button', { class: 'btn btn-primary', onclick: run }, 'Bắt đầu gửi')
+  const d = openDialog('Gửi mã qua email', body, [close, go])
+  d.el.addEventListener('close', () => onFinish?.())
 
-  try {
-    const { code, user_ids } = await req.json()
-    if (!code || !Array.isArray(user_ids) || !user_ids.length) {
-      return json({ error: "Thiếu dữ liệu gửi mail" }, 400)
-    }
-
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-    )
-
-    // 1. Kiểm tra mã Admin gọi hàm
-    const { data: admin } = await supabase
-      .from("users")
-      .select("role")
-      .eq("code", String(code).trim().toUpperCase())
-      .single()
-
-    if (!admin || admin.role !== "admin") {
-      return json({ error: "Không có quyền quản trị" }, 403)
-    }
-
-    // 2. Lấy danh sách Cổ Đông cần gửi
-    const { data: targets, error: fetchErr } = await supabase
-      .from("users")
-      .select("id, name, email, code")
-      .in("id", user_ids)
-
-    if (fetchErr) throw fetchErr
-
-    // 3. Cấu hình kết nối SMTP Gmail cá nhân
-    const gmailUser = Deno.env.get("GMAIL_USER")!
-    const gmailPass = Deno.env.get("GMAIL_APP_PASSWORD")!
-    const appUrl = Deno.env.get("APP_URL") || "https://bang-tin-chung-cu.vercel.app"
-
-    const transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 465,
-      secure: true,
-      auth: {
-        user: gmailUser,
-        pass: gmailPass,
-      },
-    })
-
-    const results = []
-
-    for (const u of targets || []) {
-      if (!u.email) {
-        results.push({ id: u.id, status: "error", error: "Chưa có email" })
-        continue
-      }
-
-      try {
-        await transporter.sendMail({
-          from: `"Đại hội Cổ Đông" <${gmailUser}>`,
-          to: u.email.trim(),
-          subject: `[Đại hội Cổ Đông] Mã tham gia của bạn: ${u.code}`,
-          html: `
-            <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 520px;">
-              <h2 style="color: #1e293b; margin-bottom: 8px;">Chào mừng quý Cổ Đông ${u.name || ""},</h2>
-              <p>Mã truy cập đại hội của bạn đã được cấp:</p>
-              <div style="font-size: 26px; font-weight: bold; letter-spacing: 5px; padding: 14px 22px; background: #f1f5f9; border-radius: 8px; display: inline-block; color: #0f172a; margin: 8px 0;">
-                ${u.code}
-              </div>
-              <p>Vui lòng truy cập tại <a href="${appUrl}">${appUrl}</a> và nhập mã trên để vào đại hội.</p>
-            </div>
-          `,
-        })
-
-        await supabase
-          .from("users")
-          .update({ mail_status: "sent", mail_sent_at: new Date().toISOString() })
-          .eq("id", u.id)
-
-        results.push({ id: u.id, status: "sent" })
-      } catch (err) {
-        await supabase
-          .from("users")
-          .update({ mail_status: "error" })
-          .eq("id", u.id)
-
-        results.push({ id: u.id, status: "error", error: err.message })
-      }
-    }
-
-    return json({ results })
-  } catch (err) {
-    return json({ error: err.message || "Lỗi hệ thống" }, 500)
+  async function run() {
+    go.disabled = true; close.disabled = true
+    try {
+      const results = await sendCodes(targets.map((u) => u.id), (done, total) => { status.textContent = `Đã xử lý ${done}/${total}…` })
+      const failed = results.filter((r) => r.status !== 'sent')
+      const names = new Map(targets.map((u) => [u.id, u.name]))
+      status.textContent = `Đã gửi ${results.length - failed.length}/${results.length} email.`
+      if (failed.length) body.append(h('ul', {}, failed.map((r) => h('li', {}, `${names.get(r.id)}: ${r.error}`))))
+    } catch (e) { status.textContent = e.message }
+    go.remove(); close.disabled = false
   }
-})
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  })
 }
