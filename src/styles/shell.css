@@ -25,7 +25,7 @@
 .tab.active { color: var(--primary); font-weight: 600; border-bottom-color: var(--primary); }
 
 /* BXH nhỏ (trái) | BXH chính (giữa) | Tài khoản (phải) */
-.layout { display: grid; gap: var(--s-3); align-items: start; grid-template-columns: 220px minmax(0, 1fr) minmax(360px, 460px); }
+.layout { display: grid; gap: var(--s-3); align-items: start; grid-template-columns: 310px minmax(0, 1fr) minmax(360px, 460px); }
 .col { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s-3); }
 .col-title { margin: 0 0 var(--s-2); font-size: 1rem; font-weight: 600; }
 .col-content { background: none; border: 0; padding: 0; } /* thẻ tài khoản tự có viền */
