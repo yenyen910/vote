@@ -3,7 +3,11 @@
 .login-brand {
   background: var(--primary); color: #fff;
   padding: clamp(2rem, 6vw, 5rem);
-  display: flex; flex-direction: column; justify-content: flex-end; gap: var(--s-2);
+  display: flex; flex-direction: column;
+  justify-content: center; /* Căn giữa dọc để ngang hàng với form nhập mã bên phải */
+  align-items: center;     /* Căn giữa khối chữ theo chiều ngang */
+  text-align: center;      /* Căn lề giữa cho h1 và đoạn mô tả */
+  gap: var(--s-2);
 }
 .login-brand h1 { margin: 0; font-size: clamp(2rem, 4.2vw, 3.3rem); line-height: 1.15; letter-spacing: -.02em; max-width: none; }
 .login-brand p { margin: 0; color: #c9cfe8; max-width: 52ch; line-height: 1.5; }
