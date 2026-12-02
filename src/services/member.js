@@ -1,9 +1,10 @@
 import { rpcAuthed } from './api.js'
 
-export const getMyAccounts = () => rpcAuthed('get_my_accounts')
-export const startSession = () => rpcAuthed('start_session')
+export const getMyAccounts = (type = 'all') => rpcAuthed('get_my_accounts', { p_type: type })
+export const startSession = (type = 'all') => rpcAuthed('start_session', { p_type: type })
 export const stopSession = () => rpcAuthed('stop_session')
-export const completeAccount = (accountId) => rpcAuthed('complete_account', { p_account_id: accountId })
+export const completeAccount = (accountId, type = 'all') =>
+  rpcAuthed('complete_account', { p_account_id: accountId, p_type: type })
 
 export const addPersonalAccount = ({ type = '', identifier = '', secretRef = '' }) =>
   rpcAuthed('add_personal_account', {
