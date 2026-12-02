@@ -3,23 +3,50 @@ import { addPersonalAccount, completePersonalAccount, deletePersonalAccount } fr
 import { accountCard } from './accountCard.js'
 import { toast } from './toast.js'
 
+function formatCountdown(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000))
+  const hh = String(Math.floor(totalSec / 3600)).padStart(2, '0')
+  const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0')
+  const ss = String(totalSec % 60).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
 export function createPersonalSection({ onStateChange }) {
   let showForm = false
+  let expanded = false
+  let lastHasReady = null
   let submitting = false
   const busy = new Set()
 
+  const arrowEl = h('span', { class: 'box-arrow' }, '▶')
+  const titleEl = h('h3', { class: 'box-title' }, 'Khung cá nhân')
+  const statusEl = h('span', { class: 'box-meta' })
+
   const toggleBtn = h('button', {
-    class: 'btn btn-ghost btn-sm',
+    class: 'btn btn-ghost btn-xs',
     type: 'button',
-    onclick: () => {
+    onclick: (e) => {
+      e.stopPropagation()
       showForm = !showForm
       renderForm()
     },
   }, '+ Thêm cá nhân')
 
+  const headerEl = h('div', {
+    class: 'box-head',
+    onclick: () => {
+      expanded = !expanded
+      onStateChange(null)
+    },
+  },
+    h('div', { class: 'box-head-left' }, arrowEl, titleEl, statusEl),
+    toggleBtn,
+  )
+
   const formWrap = h('div', { class: 'personal-form-wrap' })
   const listWrap = h('div', { class: 'cards personal-cards' })
-  const sectionWrap = h('div', { class: 'personal-section' }, listWrap)
+  const bodyWrap = h('div', { class: 'box-body' }, formWrap, listWrap)
+  const root = h('section', { class: 'work-box work-box-personal' }, headerEl, bodyWrap)
 
   function renderForm() {
     toggleBtn.textContent = showForm ? 'Đóng' : '+ Thêm cá nhân'
@@ -50,7 +77,7 @@ export function createPersonalSection({ onStateChange }) {
     }, submitting ? 'Đang lưu…' : 'Lưu')
 
     const form = h('form', {
-      class: 'card personal-form',
+      class: 'personal-form',
       onsubmit: async (e) => {
         e.preventDefault()
         if (submitting) return
@@ -113,38 +140,69 @@ export function createPersonalSection({ onStateChange }) {
   }
 
   function render(state) {
-    if (!state) return
-    const readyItems = (state.personal_accounts || []).filter((it) => it.is_ready)
+    const now = Date.now()
+    const allItems = (state?.personal_accounts || []).map((it) => {
+      const remainMs = new Date(it.available_at).getTime() - now
+      return { ...it, remainMs, isReadyNow: remainMs <= 0 }
+    })
 
-    if (!state.has_personal || readyItems.length === 0) {
-      sectionWrap.hidden = true
-      listWrap.replaceChildren()
-      return
+    const readyItems = allItems.filter((it) => it.isReadyNow)
+    const coolingItems = allItems.filter((it) => !it.isReadyNow)
+    const hasReady = readyItems.length > 0
+
+    // Tự động mở rộng khi chuyển từ cooldown -> có acc sẵn sàng; tự thu gọn khi toàn bộ vào cooldown
+    if (lastHasReady !== hasReady) {
+      expanded = hasReady
+      lastHasReady = hasReady
     }
 
-    sectionWrap.hidden = false
-    const cards = readyItems.map((it) =>
+    const isOpen = expanded || showForm
+    arrowEl.textContent = isOpen ? '▼' : '▶'
+    bodyWrap.hidden = !isOpen
+
+    if (allItems.length === 0) {
+      statusEl.textContent = '(Chưa có)'
+    } else if (hasReady) {
+      statusEl.textContent = `(${readyItems.length}/${allItems.length} sẵn sàng)`
+    } else {
+      const minRemain = Math.min(...coolingItems.map((it) => it.remainMs))
+      statusEl.textContent = `(Đang chờ ${coolingItems.length} — ${formatCountdown(minRemain)})`
+    }
+
+    if (!isOpen) {
+      listWrap.replaceChildren()
+      return hasReady
+    }
+
+    if (allItems.length === 0) {
+      listWrap.replaceChildren(
+        showForm ? null : h('p', { class: 'muted small-note' }, 'Chưa có tài khoản cá nhân. Bấm "+ Thêm cá nhân" để thêm.'),
+      )
+      return hasReady
+    }
+
+    // Sắp xếp: acc sẵn sàng lên trước, acc đang đếm ngược xếp sau
+    const sorted = [...readyItems, ...coolingItems]
+    const cards = sorted.map((it) =>
       accountCard(
         {
           id: it.id,
           type: it.mode === 'alias' ? 'alias' : it.type,
           identifier: it.mode === 'alias' ? it.label : it.identifier,
           secret_ref: it.mode === 'alias' ? '' : it.secret_ref,
-          is_personal: true,
         },
         {
           busy: busy.has(it.id),
           onDone: handleDone,
           onDelete: handleDelete,
+          cooldownText: it.isReadyNow ? null : formatCountdown(it.remainMs),
         },
       ),
     )
 
-    listWrap.replaceChildren(
-      h('div', { class: 'sub-head' }, h('span', { class: 'badge' }, `Cá nhân (${readyItems.length})`)),
-      ...cards,
-    )
+    listWrap.replaceChildren(...cards)
+    return hasReady
   }
 
-  return { toggleBtn, formWrap, sectionWrap, render }
+  return { root, render }
 }
