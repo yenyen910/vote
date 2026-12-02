@@ -33,3 +33,8 @@ export const ERRORS = {
   INVALID_SETTING: 'Giá trị cài đặt không hợp lệ.',
 }
 export const DEFAULT_ERROR = 'Có lỗi xảy ra. Thử lại sau.'
+export const SHARED_TABS = [
+  { id: 'fb', label: 'Artist' },
+  { id: 'gmail', label: 'Fanmeeting' },
+  { id: 'other', label: 'Fandom' },
+]
