@@ -1,17 +1,31 @@
 /* Cột tài khoản (phải): phần quan trọng nhất của trang */
-.col-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--s-2); }
+.col-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem var(--s-2); margin-bottom: var(--s-2); }
 .col-head .col-title { margin: 0; }
 .count { color: var(--ink-soft); font-variant-numeric: tabular-nums; font-weight: 600; }
+.col-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-left: auto; }
 
 .cards { display: grid; gap: var(--s-2); }
 
-/* Thẻ gọn: thông tin ở trên, nút Done nằm dưới */
+/* Khu vực & form nội dung cá nhân */
+.personal-form-wrap { margin-bottom: var(--s-2); }
+.personal-form { display: grid; gap: .5rem; padding: .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.personal-modes { display: flex; gap: .4rem; }
+.personal-form-actions { display: flex; justify-content: flex-end; gap: .4rem; }
+.personal-section { margin-bottom: var(--s-2); }
+.personal-section[hidden] { display: none; }
+.sub-head { display: flex; align-items: center; justify-content: space-between; }
+
+/* Thẻ gọn: thông tin ở trên, nút Done (và Xóa nếu là mục cá nhân) nằm dưới */
 .acc { display: grid; gap: .4rem; padding: .5rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .acc-info { display: grid; gap: .3rem; min-width: 0; align-content: center; }
 .line { display: flex; align-items: center; gap: .4rem; min-width: 0; }
 .val { flex: 1; min-width: 0; font: 500 .9rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lbl { font-size: .7rem; font-weight: 700; color: var(--ink-soft); background: var(--primary-soft); border-radius: 4px; padding: 0 .4rem; }
 .btn-xs { padding: .15rem .5rem; font-size: .78rem; }
-.acc-done { width: 100%; padding: .3rem var(--s-2); }
 
-@media (max-width: 760px) { .acc-done { min-height: 40px; } }
+.acc-actions { display: flex; align-items: stretch; gap: .4rem; }
+.acc-done { flex: 1; width: 100%; padding: .3rem var(--s-2); }
+
+@media (max-width: 760px) {
+  .acc-done, .acc-actions .btn-xs { min-height: 40px; }
+}
