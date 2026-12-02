@@ -34,7 +34,5 @@ export const ERRORS = {
 }
 export const DEFAULT_ERROR = 'Có lỗi xảy ra. Thử lại sau.'
 export const SHARED_TABS = [
-  { id: 'fb', label: 'Artist' },
-  { id: 'gmail', label: 'Fanmeeting' },
-  { id: 'other', label: 'Fandom' },
+  
 ]
