@@ -4,7 +4,7 @@ export function renderLogin(root, onSuccess) {
   root.innerHTML = `
     <main class="login">
       <section class="login-brand">
-        <h1>Chào mừng tham gia đại hội "Cổ Đông"</h1>
+        <h1>Chào mừng tham gia, h('br'), đại hội "Cổ Đông"</h1>
         <p>Sự có mặt của quý Cổ Đông là sự góp phần không nhỏ để kéo Mason Nguyễn gần với cup hơn! .</p>
       </section>
       <section class="login-form">
