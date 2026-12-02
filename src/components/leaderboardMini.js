@@ -7,11 +7,11 @@ import { rankList } from './rankList.js'
 // BXH nhỏ (trái): top 10 theo số tài khoản đã done
 export function mountLeaderboardMini(el) {
   const body = h('div', {}, h('p', { class: 'muted' }, 'Đang tải…'))
-  el.append(h('h2', { class: 'col-title' }, 'Chăm chỉ'), h('p', { class: 'hint' }, 'Theo số tài khoản đã done'), body)
+  el.append(h('h2', { class: 'col-title' }, 'Top Cổ Đông chăm chỉ tiêu biểu'), h('p', { class: 'hint' }, 'Theo số vote đã vote'), body)
 
   async function load() {
     const rows = (await getMini()).map((r) => ({ name: r.name, value: r.done_count, is_me: r.is_me }))
-    body.replaceChildren(rows.length ? rankList(rows) : h('p', { class: 'muted' }, 'Chưa ai hoàn thành tài khoản nào.'))
+    body.replaceChildren(rows.length ? rankList(rows) : h('p', { class: 'muted' }, 'Chưa ai hoàn thành.'))
   }
 
   const stop = poll(el, load, POLL.mini)
