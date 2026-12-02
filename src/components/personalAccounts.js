@@ -5,7 +5,6 @@ import { toast } from './toast.js'
 
 export function createPersonalSection({ onStateChange }) {
   let showForm = false
-  let mode = 'full' // 'full' | 'alias'
   let submitting = false
   const busy = new Set()
 
@@ -29,29 +28,20 @@ export function createPersonalSection({ onStateChange }) {
       return
     }
 
-    const modeFullBtn = h('button', {
-      type: 'button',
-      class: `btn btn-sm ${mode === 'full' ? 'btn-primary' : 'btn-ghost'}`,
-      onclick: () => { mode = 'full'; renderForm() },
-    }, 'Thêm đầy đủ')
-
-    const modeAliasBtn = h('button', {
-      type: 'button',
-      class: `btn btn-sm ${mode === 'alias' ? 'btn-primary' : 'btn-ghost'}`,
-      onclick: () => { mode = 'alias'; renderForm() },
-    }, 'Tên gợi nhớ')
-
     const typeSelect = h('select', { class: 'input' },
+      h('option', { value: '' }, 'Loại (tùy chọn)'),
       h('option', { value: 'gmail' }, 'Gmail'),
       h('option', { value: 'fb' }, 'Facebook'),
     )
-    const idInput = h('input', { class: 'input', placeholder: 'Email / UID / SĐT...' })
-    const passInput = h('input', { class: 'input', placeholder: 'Mật khẩu / Ghi chú...' })
-    const labelInput = h('input', { class: 'input', placeholder: 'Nhập tên gợi nhớ (VD: Acc chính 1)...' })
-
-    const fields = mode === 'full'
-      ? [typeSelect, idInput, passInput]
-      : [labelInput]
+    const idInput = h('input', {
+      class: 'input',
+      required: true,
+      placeholder: 'Tên gợi nhớ / Email / UID (bắt buộc)...',
+    })
+    const passInput = h('input', {
+      class: 'input',
+      placeholder: 'Mật khẩu / Ghi chú (tùy chọn)...',
+    })
 
     const submitBtn = h('button', {
       type: 'submit',
@@ -68,9 +58,7 @@ export function createPersonalSection({ onStateChange }) {
         submitBtn.disabled = true
         try {
           const nextState = await addPersonalAccount({
-            mode,
             type: typeSelect.value,
-            label: labelInput.value,
             identifier: idInput.value,
             secretRef: passInput.value,
           })
@@ -86,8 +74,9 @@ export function createPersonalSection({ onStateChange }) {
         }
       },
     },
-      h('div', { class: 'personal-modes' }, modeFullBtn, modeAliasBtn),
-      ...fields,
+      typeSelect,
+      idInput,
+      passInput,
       h('div', { class: 'personal-form-actions' }, submitBtn),
     )
 
@@ -96,7 +85,7 @@ export function createPersonalSection({ onStateChange }) {
 
   async function handleDone(id) {
     busy.add(id)
-    onStateChange(null) // vẽ lại trạng thái busy
+    onStateChange(null)
     try {
       const nextState = await completePersonalAccount(id)
       onStateChange(nextState)
@@ -127,9 +116,6 @@ export function createPersonalSection({ onStateChange }) {
     if (!state) return
     const readyItems = (state.personal_accounts || []).filter((it) => it.is_ready)
 
-    // Ẩn hoàn toàn khu vực danh sách cá nhân nếu:
-    // 1. Member không đăng nội dung cá nhân nào (đặc biệt khi đang Bắt đầu ở kho tổng)
-    // 2. Hoặc tất cả nội dung cá nhân đều đang đếm ngược (readyItems.length === 0)
     if (!state.has_personal || readyItems.length === 0) {
       sectionWrap.hidden = true
       listWrap.replaceChildren()
