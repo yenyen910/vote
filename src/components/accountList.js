@@ -37,6 +37,8 @@ export function mountAccountList(el) {
   let error = ''
   let jitter
   let toggling = false
+  let hasClickedStart = false // Bắt buộc người dùng tự click "Bắt đầu" sau khi login
+  let initialized = false
   let prevHasReadyPersonal = null
   const busy = new Set()
 
@@ -73,7 +75,7 @@ export function mountAccountList(el) {
 
   function render() {
     renderTabs()
-    const isActive = Boolean(state?.is_active)
+    const isActive = hasClickedStart && Boolean(state?.is_active)
     const items = state?.accounts || []
 
     startBtn.disabled = toggling || isActive
@@ -144,7 +146,13 @@ export function mountAccountList(el) {
 
   async function load() {
     try {
-      state = await getMyAccounts(activeType)
+      // Lần đầu vừa vào trang: đảm bảo dừng phiên cũ (nếu trước đó thoát ngang mà chưa bấm Dừng)
+      if (!initialized) {
+        initialized = true
+        state = await stopSession().catch(() => getMyAccounts(activeType))
+      } else {
+        state = await getMyAccounts(activeType)
+      }
       error = ''
     } catch (e) {
       if (!state) error = e.message
@@ -157,9 +165,11 @@ export function mountAccountList(el) {
     toggling = true
     render()
     try {
+      hasClickedStart = true
       state = await startSession(activeType)
       error = ''
     } catch (e) {
+      hasClickedStart = false
       toast(e.message, 'err')
     } finally {
       toggling = false
@@ -172,6 +182,7 @@ export function mountAccountList(el) {
     toggling = true
     render()
     try {
+      hasClickedStart = false
       state = await stopSession()
       toast('Đã dừng và trả tài khoản về kho chung', 'ok')
     } catch (e) {
@@ -214,13 +225,17 @@ export function mountAccountList(el) {
   const stops = [
     () => clearInterval(ticker),
     poll(el, load, () => {
-      if (!state || !state.is_active) return POLL.accounts
+      if (!state || !hasClickedStart || !state.is_active) return POLL.accounts
       const items = state.accounts || []
       return (!state.has_ready_personal && items.length < PER_MEMBER) ? POLL.accountsShort : POLL.accounts
     }),
   ]
   if (USE_REALTIME) {
-    stops.push(onAccountsChanged(() => { clearTimeout(jitter); jitter = setTimeout(load, Math.random() * 5000) }))
+    stops.push(onAccountsChanged(() => {
+      if (!hasClickedStart) return
+      clearTimeout(jitter)
+      jitter = setTimeout(load, Math.random() * 5000)
+    }))
   }
   return () => { clearTimeout(jitter); stops.forEach((s) => s()) }
 }
