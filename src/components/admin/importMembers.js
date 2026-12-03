@@ -7,15 +7,23 @@ import { previewImport } from './importPreview.js'
 import { sendCodesFlow } from './sendCodes.js'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const COLUMNS = ['name', 'zalo', 'email', 'thread', 'role'].map((key) => ({ key, label: key }))
+const COLUMNS = ['name', 'zalo', 'email', 'thread', 'role', 'team'].map((key) => ({ key, label: key }))
 
 export function validateMembers(records, existingEmails = []) {
   const seen = new Set(existingEmails.map((e) => e.toLowerCase()))
   return records.map((r, i) => {
-    const cells = { name: r.name ?? '', zalo: r.zalo ?? '', email: r.email ?? '', thread: r.thread ?? '', role: (r.role || 'member').toLowerCase() }
+    const cells = {
+      name: (r.name ?? '').trim(),
+      zalo: (r.zalo ?? '').trim(),
+      email: (r.email ?? '').trim(),
+      thread: (r.thread ?? '').trim(),
+      role: (r.role || 'member').trim().toLowerCase(),
+      team: (r.team ?? '').trim(),
+    }
     let error = ''
     if (!cells.name) error = 'Thiếu tên'
-    else if (!['member', 'admin'].includes(cells.role)) error = 'role phải là member hoặc admin'
+    else if (!['member', 'leader', 'admin'].includes(cells.role)) error = 'role phải là member, leader hoặc admin'
+    else if (cells.role === 'leader' && !cells.team) error = 'Leader bắt buộc phải điền cột team'
     else if (cells.email) {
       const key = cells.email.toLowerCase()
       if (!EMAIL.test(cells.email)) error = 'Email sai định dạng'
