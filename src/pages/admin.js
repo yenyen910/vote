@@ -7,7 +7,6 @@ import { renderSettingsTab } from '../components/admin/settingsTab.js'
 import { renderStormPanel } from '../components/admin/stormPanel.js'
 import { mountStormBanner } from '../components/stormBanner.js'
 import { toast } from '../components/toast.js'
-import { getSession } from '../services/session.js'
 
 // Tab "Việc của tôi" dành cho Admin: hiển thị Banner Bão Vote phía trên khu vực nhận/trả acc
 function renderAdminWorkTab(container, user) {
