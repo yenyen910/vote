@@ -1,5 +1,7 @@
 export const STORAGE_KEY = 'bb_code'
-export const ROLES = { MEMBER: 'member', ADMIN: 'admin' }
+export const ROLES = { MEMBER: 'member', ADMIN: 'admin', LEADER: 'leader' }
+
+export const TEAM_UI = import.meta.env.VITE_ENABLE_TEAM_UI === 'true'
 
 export const PER_MEMBER = 3 // số account mỗi member (khớp hàm _fill trong sql/02)
 export const DEFAULT_COOLDOWN_HOURS = 1 // khớp settings.default_cooldown_hours
