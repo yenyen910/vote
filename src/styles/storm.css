@@ -1,155 +1,408 @@
 /* src/styles/storm.css */
+
+/* ===== 1. BANNER BÃO VOTE (TRANG MEMBER & WORK) ===== */
 .storm-banner {
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
+  border-radius: 14px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
   border: 1px solid transparent;
-  line-height: 1.45;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  line-height: 1.5;
+  transition: all 0.2s ease;
 }
+
 .storm-banner--pre {
-  background: #fffbeb;
-  border-color: #f59e0b;
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  border-color: #fcd34d;
   color: #78350f;
 }
+
 .storm-banner--active {
-  background: #fef2f2;
-  border-color: #ef4444;
-  color: #7f1d1d;
+  background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%);
+  border-color: #fda4af;
+  color: #881337;
 }
+
 .storm-banner--capped {
-  background: #ecfdf5;
-  border-color: #10b981;
-  color: #065f46;
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+  border-color: #6ee7b7;
+  color: #064e3b;
 }
+
 .storm-banner-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  font-size: 1rem;
+  font-size: 0.98rem;
+  font-weight: 600;
   margin-bottom: 6px;
 }
+
 .storm-timer {
   font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
   font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.08);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  color: inherit;
 }
+
 .storm-banner-desc {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  opacity: 0.95;
 }
 
-/* Progress bar */
+/* Thanh tiến độ chạm trần */
 .storm-progress-wrap {
-  margin-top: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.12);
 }
+
 .storm-progress {
   width: 100%;
-  height: 8px;
-  background: rgba(0, 0, 0, 0.1);
+  height: 10px;
+  background: rgba(255, 255, 255, 0.7);
   border-radius: 999px;
   overflow: hidden;
-  margin-bottom: 4px;
-}
-.storm-progress-bar {
-  height: 100%;
-  background: #ef4444;
-  transition: width 0.3s ease;
+  margin-bottom: 6px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-/* Admin Panel */
+.storm-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #f43f5e, #e11d48);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.storm-progress-wrap small {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+/* ===== 2. KHUNG QUẢN TRỊ BÃO VOTE (TRANG ADMIN) ===== */
 .storm-admin-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 20px;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 20px;
+  margin: 12px 0 24px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
 }
+
 .storm-admin-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
-}
-.storm-badge {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-.storm-badge--pre_storm { background: #fef3c7; color: #92400e; }
-.storm-badge--active_bonus { background: #fee2e2; color: #991b1b; }
-.storm-badge--active_capped { background: #d1fae5; color: #065f46; }
-.storm-badge--none { background: #f3f4f6; color: #4b5563; }
-
-.storm-active-box {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  padding: 12px;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
   margin-bottom: 16px;
+  border-bottom: 1px solid #f1f5f9;
 }
+
+.storm-admin-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.storm-badge {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.storm-badge--pre_storm { background: #fef3c7; color: #92400e; }
+.storm-badge--active_bonus { background: #ffe4e6; color: #be123c; }
+.storm-badge--active_capped { background: #d1fae5; color: #065f46; }
+.storm-badge--none { background: #f1f5f9; color: #475569; }
+
+/* Hộp thông số đợt Bão đang chạy */
+.storm-active-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
 .storm-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
-  font-size: 0.9rem;
-  margin-bottom: 10px;
+  gap: 10px 16px;
+  font-size: 0.88rem;
+  color: #334155;
+  margin-bottom: 12px;
 }
+
+.storm-metrics strong {
+  color: #0f172a;
+}
+
 .storm-quick-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
 }
+
 .storm-inline-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+
+.storm-inline-group label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+  min-width: 195px;
+}
+
+/* Form cấu hình Bão mới */
+.storm-form h4 {
+  margin: 0 0 14px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
 .storm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
 }
+
 .storm-field {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
+
+.storm-field > label:first-child {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.storm-hint {
+  font-size: 0.8rem;
+  color: #2563eb;
+  font-weight: 500;
+}
+
+/* Input & Select đồng bộ */
+.storm-admin-card input[type="datetime-local"],
+.storm-admin-card input[type="number"],
+.storm-admin-card select {
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  color: #0f172a;
+  background: #ffffff;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.storm-admin-card input:focus,
+.storm-admin-card select:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+/* Nhóm chọn hệ số x2, x3, x4, x5 dạng thẻ pill nổi bật */
 .storm-mult-group {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
+
 .storm-mult-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border: 1px solid #d1d5db;
-  border-radius: 8px;
+  gap: 6px;
+  padding: 7px 14px;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.storm-mult-pill:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+}
+
+.storm-mult-pill:has(input:checked) {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.15);
+}
+
+.storm-mult-pill input[type="radio"] {
+  accent-color: #2563eb;
+  margin: 0;
+}
+
+/* Máy tính nháp trần */
+.storm-calc-helper {
+  margin-top: 2px;
+  font-size: 0.82rem;
+  color: #475569;
+}
+
+.storm-calc-helper summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #2563eb;
+  user-select: none;
+}
+
+.storm-calc-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.storm-calc-row input {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+
+/* Công tắc & Radio đóng băng */
+.storm-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #0f172a;
   cursor: pointer;
 }
+
+.storm-toggle input[type="checkbox"],
+.storm-radio-stack input[type="radio"] {
+  accent-color: #2563eb;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
 .storm-radio-stack {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 0.88rem;
-  padding-left: 8px;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.83rem;
+  color: #475569;
 }
-.storm-calc-row {
+
+.storm-radio-stack label {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  line-height: 1.4;
 }
+
+.storm-radio-stack strong {
+  color: #0f172a;
+}
+
+/* Nút bấm trong khu vực Bão Vote (phòng trường hợp class .btn gốc của web khác tên) */
+.storm-admin-card .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.storm-admin-card .btn-primary {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.storm-admin-card .btn-primary:hover {
+  background: #0f172a;
+}
+
+.storm-admin-card .btn-secondary {
+  background: #ffffff;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.storm-admin-card .btn-secondary:hover {
+  background: #f1f5f9;
+}
+
+.storm-admin-card .btn-danger {
+  background: #fff1f2;
+  color: #be123c;
+  border-color: #fecdd3;
+}
+
+.storm-admin-card .btn-danger:hover {
+  background: #ffe4e6;
+}
+
 .storm-submit {
   width: 100%;
-  padding: 10px;
-  font-weight: 600;
+  padding: 11px 16px !important;
+  font-size: 0.94rem !important;
+  border-radius: 10px !important;
+}
+
+/* Tối ưu màn hình điện thoại */
+@media (max-width: 600px) {
+  .storm-admin-card {
+    padding: 14px;
+  }
+  .storm-inline-group label {
+    min-width: 100%;
+  }
+  .storm-inline-group input,
+  .storm-inline-group select,
+  .storm-inline-group .btn {
+    width: 100%;
+  }
 }
