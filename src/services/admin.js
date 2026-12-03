@@ -18,6 +18,9 @@ export async function importUsers(rows) {
   return out
 }
 
+// ----- Team -----
+export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
+
 // ----- Account (fb / gmail) -----
 export const listAccounts = (dateStr) =>
   rpcAuthed('admin_list_accounts', dateStr ? { p_date: dateStr } : {})
