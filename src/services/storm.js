@@ -8,6 +8,22 @@ export async function getStormStatus() {
   return data;
 }
 
+export async function getStormSchedule() {
+  const { data, error } = await supabase.rpc('get_storm_schedule');
+  if (error) throw error;
+  return data;
+}
+
+export async function getStormVoteLogs({ adminCode, stormId = null } = {}) {
+  const code = (adminCode || getCode() || '').trim();
+  const { data, error } = await supabase.rpc('admin_storm_vote_logs', {
+    p_code: code,
+    p_storm_id: stormId,
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function adminCreateStormEvent({
   adminCode,
   startAtIso,
