@@ -6,3 +6,6 @@ export const directory = () => rpcAuthed('team_members', { p_team_id: null })
 export const dashboardStats = (teamId = null) => rpcAuthed('team_dashboard_stats', { p_team_id: teamId })
 export const setMembership = (userId, teamId, role) =>
   rpcAuthed('team_set_membership', { p_user_id: userId, p_team_id: teamId, p_role: role })
+
+// Admin-only report, both periods in one server snapshot.
+export const voteReport = () => rpcAuthed('admin_team_vote_report')
