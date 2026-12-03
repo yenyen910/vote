@@ -7,6 +7,8 @@ import { renderSettingsTab } from '../components/admin/settingsTab.js'
 import { renderStormPanel } from '../components/admin/stormPanel.js'
 import { mountStormBanner } from '../components/stormBanner.js'
 import { toast } from '../components/toast.js'
+import { TEAM_UI } from '../config/constants.js'
+import { renderTeamsTab } from '../components/admin/teamsTab.js'
 
 // Wrapper cho tab "Việc của tôi" của Admin có kèm Banner Bão Vote
 function renderAdminWorkTab(container, user) {
@@ -45,6 +47,7 @@ export function renderAdmin(root, user, onLogout) {
   const tabs = mountTabs(main, [
     { id: 'work', label: 'Việc của tôi', render: renderAdminWorkTab },
     { id: 'accounts', label: 'Kho tài khoản', render: renderAccountsTab },
+    ...(TEAM_UI ? [{ id: 'teams', label: 'Quản lý Team', render: renderTeamsTab }] : []),
     { id: 'storm', label: '⚡ Bão Vote', render: renderStormTab },
     { id: 'members', label: 'Thành viên', render: renderMembersTab, hidden: true },
     { id: 'settings', label: 'Cài đặt', render: renderSettingsTab, hidden: true },
