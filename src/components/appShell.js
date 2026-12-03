@@ -15,7 +15,7 @@ export function renderShell(root, user, onLogout, menu = []) {
   const btn = h('button', { class: 'who-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (pop.hidden ? open() : close()) },
     h('span', { class: 'avatar' }, user.name.trim().charAt(0).toUpperCase()),
     h('span', { class: 'who-name' }, user.name),
-    h('span', { class: 'role-tag' }, user.role === ROLES.ADMIN ? 'Admin' : 'Member'),
+    h('span', { class: 'role-tag' }, ({ [ROLES.ADMIN]: 'Admin', [ROLES.LEADER]: 'Leader', [ROLES.MEMBER]: 'Member' })[user.role] || 'Unknown'),
     h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
   const who = h('div', { class: 'who' }, btn, pop)
 
