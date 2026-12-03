@@ -1,0 +1,8 @@
+/* Shared team-management preview */
+.team-stack { display:grid; gap:1rem; margin-top:1rem; }
+.team-stack h3 { margin:.25rem 0; }
+.team-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:.75rem; }
+.team-card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:1rem; }
+.team-card p { margin:.35rem 0; }
+.team-number { font-size:1.75rem; color:var(--primary); }
+.team-stack td .input { min-width:8rem; }
