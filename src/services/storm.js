@@ -14,16 +14,6 @@ export async function getStormSchedule() {
   return data;
 }
 
-export async function getStormVoteLogs({ adminCode, stormId = null } = {}) {
-  const code = (adminCode || getCode() || '').trim();
-  const { data, error } = await supabase.rpc('admin_storm_vote_logs', {
-    p_code: code,
-    p_storm_id: stormId,
-  });
-  if (error) throw error;
-  return data;
-}
-
 export async function adminCreateStormEvent({
   adminCode,
   startAtIso,
@@ -60,4 +50,13 @@ export async function adminUpdateStormEvent({
   });
   if (error) throw error;
   return data;
+}
+
+export async function adminDeleteStormEvent({ adminCode, stormId }) {
+  const code = (adminCode || getCode() || '').trim();
+  const { error } = await supabase.rpc('admin_delete_storm_event', {
+    p_code: code,
+    p_storm_id: stormId,
+  });
+  if (error) throw error;
 }
