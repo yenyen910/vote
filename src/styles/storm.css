@@ -1,0 +1,155 @@
+/* src/styles/storm.css */
+.storm-banner {
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid transparent;
+  line-height: 1.45;
+}
+.storm-banner--pre {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+.storm-banner--active {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #7f1d1d;
+}
+.storm-banner--capped {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+.storm-banner-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 1rem;
+  margin-bottom: 6px;
+}
+.storm-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.08);
+}
+.storm-banner-desc {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* Progress bar */
+.storm-progress-wrap {
+  margin-top: 10px;
+}
+.storm-progress {
+  width: 100%;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 4px;
+}
+.storm-progress-bar {
+  height: 100%;
+  background: #ef4444;
+  transition: width 0.3s ease;
+}
+
+/* Admin Panel */
+.storm-admin-card {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.storm-admin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.storm-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.storm-badge--pre_storm { background: #fef3c7; color: #92400e; }
+.storm-badge--active_bonus { background: #fee2e2; color: #991b1b; }
+.storm-badge--active_capped { background: #d1fae5; color: #065f46; }
+.storm-badge--none { background: #f3f4f6; color: #4b5563; }
+
+.storm-active-box {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+.storm-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  font-size: 0.9rem;
+  margin-bottom: 10px;
+}
+.storm-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.storm-inline-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.storm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.storm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.storm-mult-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.storm-mult-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.storm-radio-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.88rem;
+  padding-left: 8px;
+}
+.storm-calc-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.storm-submit {
+  width: 100%;
+  padding: 10px;
+  font-weight: 600;
+}
