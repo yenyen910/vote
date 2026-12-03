@@ -3,7 +3,7 @@ import { downloadCsv } from '../../utils/csv.js'
 import { copyText } from '../../utils/clipboard.js'
 import { listUsers, deleteUser, updateUser, importUsers } from '../../services/admin.js'
 import { listTeams } from '../../services/teams.js'
-import { getCode, saveSession } from '../../services/session.js'
+import { getCode } from '../../services/session.js'
 import { PAGE_SIZE, CSV_COLUMNS } from '../../config/constants.js'
 import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
@@ -123,7 +123,7 @@ export function renderMembersTab(el) {
   function openEdit(u) {
     const isSelf = u.code === getCode()
     const name = h('input', { class: 'input', value: u.name ?? '', maxLength: 100 })
-    const codeInput = h('input', { class: 'input', value: u.code ?? '', maxLength: 32, style: 'text-transform:uppercase;' })
+    const codeInput = h('input', { class: 'input', value: u.code ?? '', maxLength: 32, style: 'text-transform:uppercase;', disabled: isSelf })
     const zalo = h('input', { class: 'input', value: u.zalo ?? '' })
     const email = h('input', { class: 'input', type: 'email', value: u.email ?? '' })
     const thread = h('input', { class: 'input', value: u.thread ?? '' })
@@ -165,9 +165,6 @@ export function renderMembersTab(el) {
             team_id: role.value === 'admin' ? null : (team.value || null),
             is_active: u.is_active ?? true,
           })
-          if (isSelf && cleanCode !== u.code) {
-            saveSession(cleanCode)
-          }
           d.close()
           toast('Đã cập nhật thông tin nhân sự')
           load()
@@ -185,7 +182,7 @@ export function renderMembersTab(el) {
       `Chỉnh sửa thông tin — ${u.name}`,
       h('div', { class: 'form' },
         field('Tên', name),
-        field('Mã đăng nhập', codeInput, 'Viết hoa, không trùng với người khác.'),
+        field('Mã đăng nhập', codeInput, isSelf ? 'Không thể tự đổi mã của chính tài khoản đang đăng nhập.' : 'Viết hoa, không trùng với người khác.'),
         field('Vai trò', role, isSelf ? 'Không thể tự hạ quyền tài khoản Admin đang đăng nhập.' : ''),
         field('Team', team, 'Leader bắt buộc chọn Team; Admin không thuộc Team.'),
         field('Zalo', zalo),
