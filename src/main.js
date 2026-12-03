@@ -6,7 +6,7 @@ import './styles/shell.css'
 import './styles/accounts.css'
 import './styles/leaderboard.css'
 import './styles/admin.css'
-
+import './styles/storm.css';
 import { restore, logout } from './services/auth.js'
 import { ROLES } from './config/constants.js'
 import { renderLogin } from './pages/login.js'
