@@ -17,7 +17,7 @@ create table if not exists users (
   zalo         text,
   email        text,
   thread       text,
-  role         text not null default 'member' check (role in ('member','admin')),
+  role         text not null default 'member' check (role in ('member','leader','admin')),
   created_at   timestamptz not null default now(),
   mail_status  text check (mail_status in ('sent','error')),  -- trạng thái gửi mã qua email
   mail_sent_at timestamptz
