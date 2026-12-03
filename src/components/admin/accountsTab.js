@@ -31,11 +31,16 @@ function formatTimeVN(iso) {
   }).format(new Date(iso))
 }
 
+function maxStormMultiplier(a) {
+  const recs = a.records || []
+  const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
+  return Math.max(fromRecs, Number(a.last_storm_multiplier) || 1)
+}
+
 export function renderAccountsTab(el) {
   let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
-  const f = { type: '', state: '', date: vnDateStr(0) }
+  const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
-  // Thanh tab chọn ngày
   const dateBar = h('div', { class: 'toolbar', style: 'margin-bottom:8px;flex-wrap:wrap;gap:6px;' })
   const datePicker = h('input', {
     type: 'date',
@@ -46,6 +51,7 @@ export function renderAccountsTab(el) {
     onchange: () => {
       if (!datePicker.value) return
       f.date = datePicker.value
+      f.storm = ''
       limit = PAGE_SIZE
       renderDateBar()
       load()
@@ -68,6 +74,7 @@ export function renderAccountsTab(el) {
           onclick: () => {
             if (f.date === p.val) return
             f.date = p.val
+            f.storm = ''
             limit = PAGE_SIZE
             renderDateBar()
             load()
@@ -78,10 +85,25 @@ export function renderAccountsTab(el) {
     )
   }
 
+  const search = h('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: 'Tìm identifier hoặc người vote…',
+    style: 'min-width:200px;',
+    oninput: () => { f.q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() },
+  })
   const type = h('select', { class: 'input', 'aria-label': 'Lọc loại', onchange: () => { f.type = type.value; limit = PAGE_SIZE; renderTable() } },
     h('option', { value: '' }, 'Mọi loại'), ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l)))
   const state = h('select', { class: 'input', 'aria-label': 'Lọc trạng thái', onchange: () => { f.state = state.value; limit = PAGE_SIZE; renderTable() } },
     h('option', { value: '' }, 'Mọi trạng thái'), ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l)))
+  const stormSelect = h('select', { class: 'input', 'aria-label': 'Lọc khung Bão Vote', onchange: () => { f.storm = stormSelect.value; limit = PAGE_SIZE; renderTable() } },
+    h('option', { value: '' }, 'Mọi khung giờ'))
+  const sortSelect = h('select', { class: 'input', 'aria-label': 'Sắp xếp', onchange: () => { f.sort = sortSelect.value; limit = PAGE_SIZE; renderTable() } },
+    h('option', { value: 'default' }, 'Sắp xếp: Mặc định'),
+    h('option', { value: 'storm_desc' }, 'Hệ số Bão: Cao → Thấp'),
+    h('option', { value: 'done_desc' }, 'Số lượt Done: Nhiều → Ít'),
+    h('option', { value: 'cooldown_asc' }, 'Cooldown: Sắp hồi xong trước'))
+
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: onFile })
   const summary = h('p', { class: 'muted summary' }, 'Đang tải…')
   const box = h('div', { class: 'table-wrap' })
@@ -89,15 +111,37 @@ export function renderAccountsTab(el) {
 
   el.append(
     dateBar,
-    h('div', { class: 'toolbar' },
-      type, state,
+    h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px;' },
+      search, type, state, stormSelect, sortSelect,
       h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
       h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
     file, summary, box, more)
 
   renderDateBar()
 
-  // Đếm ngược hh:mm:ss, cập nhật mỗi giây. Hết giờ thì chuyển sang "Sẵn sàng".
+  function rebuildStormFilterOptions() {
+    const windowMap = new Map()
+    for (const a of rows) {
+      for (const r of a.records || []) {
+        if ((Number(r.storm_multiplier) || 1) > 1 && r.storm_window) {
+          const key = `${r.storm_window}|${r.storm_multiplier}`
+          windowMap.set(key, (windowMap.get(key) || 0) + 1)
+        }
+      }
+    }
+
+    const opts = [
+      h('option', { value: '', selected: f.storm === '' }, 'Mọi khung giờ'),
+      h('option', { value: 'any_storm', selected: f.storm === 'any_storm' }, '⚡ Đã vote giờ Bão (tất cả x2–x5)'),
+      ...Array.from(windowMap.entries()).map(([key, count]) => {
+        const [win, mult] = key.split('|')
+        return h('option', { value: `win:${win}`, selected: f.storm === `win:${win}` }, `🕒 Khung ${win} (x${mult}) • ${count} lượt`)
+      }),
+      h('option', { value: 'normal_only', selected: f.storm === 'normal_only' }, 'Giờ thường (x1 — ngoài Bão)'),
+    ]
+    stormSelect.replaceChildren(...opts)
+  }
+
   const tick = setInterval(() => {
     const now = Date.now()
     let expired = false
@@ -116,6 +160,7 @@ export function renderAccountsTab(el) {
       const [list, settings] = await Promise.all([listAccounts(f.date), getSettings()])
       rows = list
       defaultHours = Number(settings.default_cooldown_hours) || DEFAULT_COOLDOWN_HOURS
+      rebuildStormFilterOptions()
       renderTable()
     } catch (e) { toast(e.message, 'err') }
   }
@@ -131,6 +176,29 @@ export function renderAccountsTab(el) {
     return tag(STATES.free, 'free')
   }
 
+  function stormSummaryCell(a) {
+    const recs = a.records || []
+    const stormRecs = recs.filter((r) => (Number(r.storm_multiplier) || 1) > 1)
+    if (!stormRecs.length) {
+      if ((Number(a.last_storm_multiplier) || 1) > 1 && a.last_storm_window) {
+        return h('span', {
+          style: 'display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:#fef3c7;color:#92400e;',
+        }, `⚡ x${a.last_storm_multiplier} (${a.last_storm_window})`)
+      }
+      return h('span', { class: 'muted', style: 'font-size:12px;' }, 'Thường (x1)')
+    }
+
+    const latest = stormRecs[stormRecs.length - 1]
+    return h('div', { style: 'display:flex;flex-direction:column;gap:2px;' },
+      h('span', {
+        style: 'display:inline-block;width:fit-content;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#fef3c7;color:#92400e;',
+      }, `⚡ x${latest.storm_multiplier} (${latest.storm_window || 'Giờ Bão'})`),
+      stormRecs.length > 1
+        ? h('small', { class: 'muted' }, `+${stormRecs.length - 1} lượt Bão khác trong ngày`)
+        : null,
+    )
+  }
+
   function progressCell(a) {
     const recs = a.records || []
     const isToday = f.date === vnDateStr(0)
@@ -141,10 +209,14 @@ export function renderAccountsTab(el) {
       const rec = recs[idx]
       const runNum = idx + 1
       if (rec) {
+        const mult = Number(rec.storm_multiplier) || 1
+        const isStorm = mult > 1
         return h('span', {
-          title: `Lần ${runNum}: ${rec.member_name} • ${formatTimeVN(rec.completed_at)}`,
-          style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;',
-        }, `L${runNum} ✓`)
+          title: `Lần ${runNum}: ${rec.member_name} • ${formatTimeVN(rec.completed_at)}${isStorm ? ` • ⚡ Bão x${mult} (${rec.storm_window || ''})` : ''}`,
+          style: isStorm
+            ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;'
+            : 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;',
+        }, isStorm ? `L${runNum} ⚡x${mult}` : `L${runNum} ✓`)
       }
       if (isWorking && idx === recs.length) {
         return h('span', {
@@ -178,10 +250,16 @@ export function renderAccountsTab(el) {
       const rec = recs[idx]
       const runNum = idx + 1
       if (rec) {
+        const mult = Number(rec.storm_multiplier) || 1
+        const stormCell = mult > 1
+          ? h('span', { style: 'background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;' }, `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})`)
+          : h('span', { class: 'muted' }, 'Thường (x1)')
+
         return h('tr', {},
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
           h('td', {}, rec.member_name),
           h('td', {}, formatTimeVN(rec.completed_at)),
+          h('td', {}, stormCell),
         )
       }
       if (isWorking && idx === recs.length) {
@@ -189,11 +267,13 @@ export function renderAccountsTab(el) {
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
           h('td', {}, tag(`Đang làm: ${a.assigned_to}`, 'assigned')),
           h('td', { class: 'muted' }, '—'),
+          h('td', { class: 'muted' }, '—'),
         )
       }
       return h('tr', {},
         h('td', { class: 'muted' }, `Lần ${runNum}`),
         h('td', { class: 'muted' }, 'Chưa có'),
+        h('td', { class: 'muted' }, '—'),
         h('td', { class: 'muted' }, '—'),
       )
     })
@@ -202,7 +282,7 @@ export function renderAccountsTab(el) {
       `Lịch sử ngày ${shortDateLabel(f.date)} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
       h('div', { class: 'table-wrap' },
         h('table', { class: 'table' },
-          h('thead', {}, h('tr', {}, ...['Lần', 'Member thực hiện', 'Giờ bấm Done'].map((t) => h('th', {}, t)))),
+          h('thead', {}, h('tr', {}, ...['Lần', 'Member thực hiện', 'Giờ bấm Done', 'Khung Bão / Hệ số'].map((t) => h('th', {}, t)))),
           h('tbody', {}, tableRows),
         ),
       ),
@@ -210,20 +290,64 @@ export function renderAccountsTab(el) {
     )
   }
 
+  function applyFilterAndSort(source) {
+    const filtered = source.filter((a) => {
+      if (f.type && a.type !== f.type) return false
+      if (f.state && a.state !== f.state) return false
+      if (f.q) {
+        const matchId = (a.identifier || '').toLowerCase().includes(f.q)
+        const matchHolder = (a.assigned_to || '').toLowerCase().includes(f.q)
+        const matchRec = (a.records || []).some((r) => (r.member_name || '').toLowerCase().includes(f.q))
+        if (!matchId && !matchHolder && !matchRec) return false
+      }
+      if (f.storm) {
+        const recs = a.records || []
+        const hasStormInDay = recs.some((r) => (Number(r.storm_multiplier) || 1) > 1)
+        if (f.storm === 'any_storm' && !hasStormInDay) return false
+        if (f.storm === 'normal_only' && (hasStormInDay || !recs.length)) return false
+        if (f.storm.startsWith('win:')) {
+          const targetWin = f.storm.slice(4)
+          if (!recs.some((r) => (Number(r.storm_multiplier) || 1) > 1 && r.storm_window === targetWin)) return false
+        }
+      }
+      return true
+    })
+
+    if (f.sort === 'storm_desc') {
+      return [...filtered].sort((a, b) => maxStormMultiplier(b) - maxStormMultiplier(a))
+    }
+    if (f.sort === 'done_desc') {
+      return [...filtered].sort((a, b) => (b.records?.length || 0) - (a.records?.length || 0))
+    }
+    if (f.sort === 'cooldown_asc') {
+      return [...filtered].sort((a, b) => {
+        const ta = a.state === 'cooldown' && a.available_at ? new Date(a.available_at).getTime() : Number.MAX_SAFE_INTEGER
+        const tb = b.state === 'cooldown' && b.available_at ? new Date(b.available_at).getTime() : Number.MAX_SAFE_INTEGER
+        return ta - tb
+      })
+    }
+    return filtered
+  }
+
   function renderTable() {
-    const list = rows.filter((a) => (!f.type || a.type === f.type) && (!f.state || a.state === f.state))
+    const list = applyFilterAndSort(rows)
     const shown = list.slice(0, limit)
     const n = (s) => rows.filter((a) => a.state === s).length
     const totalDoneToday = rows.reduce((sum, a) => sum + (a.records?.length || 0), 0)
-    summary.textContent = `Tổng ${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa) • Ngày ${shortDateLabel(f.date)}: đã xong ${totalDoneToday}/${rows.length * MAX_DAILY_RUNS} lượt.`
+    const totalStormVotesToday = rows.reduce(
+      (sum, a) => sum + (a.records || []).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
+      0,
+    )
+    summary.textContent = `Hiển thị ${list.length}/${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa) • Ngày ${shortDateLabel(f.date)}: ${totalDoneToday} lượt Done (${totalStormVotesToday} lượt giờ Bão ⚡).`
     more.hidden = list.length <= limit
 
     box.replaceChildren(h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Trạng thái', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, shown.map((a) => h('tr', {},
         h('td', {}, typeBadge(a.type)),
         h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
         h('td', {}, stateCell(a)),
+        h('td', {}, stormSummaryCell(a)),
         h('td', {}, progressCell(a)),
         h('td', { class: 'row-actions' },
           h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
