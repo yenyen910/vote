@@ -8,7 +8,7 @@ import { renderStormPanel } from '../components/admin/stormPanel.js'
 import { mountStormBanner } from '../components/stormBanner.js'
 import { toast } from '../components/toast.js'
 
-// Tab "Việc của tôi" dành cho Admin: hiển thị Banner Bão Vote phía trên khu vực nhận/trả acc
+// Wrapper cho tab "Việc của tôi" của Admin có kèm Banner Bão Vote
 function renderAdminWorkTab(container, user) {
   const stormMount = document.createElement('div')
   container.appendChild(stormMount)
@@ -25,11 +25,10 @@ function renderAdminWorkTab(container, user) {
   }
 }
 
-// Tab "Bão Vote": cấu hình lịch Bão, chốt trần và điều chỉnh chế độ đóng băng
+// Wrapper cho tab "Bão Vote"
 function renderStormTab(container, user) {
-  const adminCode = user?.code || getSession()?.code || ''
   renderStormPanel(container, {
-    adminCode,
+    adminCode: user.code,
     onToast: (msg, type) => {
       const kind = type === 'error' ? 'err' : 'ok'
       toast(msg, kind)
@@ -43,7 +42,6 @@ export function renderAdmin(root, user, onLogout) {
     { label: 'Thành viên', onClick: () => tabs.open('members') },
     { label: 'Cài đặt', onClick: () => tabs.open('settings') },
   ])
-
   const tabs = mountTabs(main, [
     { id: 'work', label: 'Việc của tôi', render: renderAdminWorkTab },
     { id: 'accounts', label: 'Kho tài khoản', render: renderAccountsTab },
@@ -51,6 +49,5 @@ export function renderAdmin(root, user, onLogout) {
     { id: 'members', label: 'Thành viên', render: renderMembersTab, hidden: true },
     { id: 'settings', label: 'Cài đặt', render: renderSettingsTab, hidden: true },
   ], user)
-
   return tabs.stop
 }
