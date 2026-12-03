@@ -6,6 +6,18 @@ const chunks = (rows) => Array.from({ length: Math.ceil(rows.length / CHUNK) }, 
 // ----- Thành viên -----
 export const listUsers = () => rpcAuthed('admin_list_users')
 export const deleteUser = (id) => rpcAuthed('admin_delete_user', { p_user_id: id })
+export const updateUser = (id, payload) =>
+  rpcAuthed('admin_update_user', {
+    p_user_id: id,
+    p_name: payload.name,
+    p_user_code: payload.code ?? null,
+    p_email: payload.email ?? null,
+    p_zalo: payload.zalo ?? null,
+    p_thread: payload.thread ?? null,
+    p_role: payload.role ?? null,
+    p_team_id: payload.team_id || null,
+    p_is_active: payload.is_active ?? true,
+  })
 
 // -> { created: [{id, code, name, email, zalo}], errors: [{name, error}] }
 export async function importUsers(rows) {
