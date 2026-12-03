@@ -1,5 +1,6 @@
 import { h } from '../../utils/dom.js'
-import { listTeams, createTeam, directory, dashboardStats, setMembership } from '../../services/teams.js'
+import { listTeams, createTeam, directory, dashboardStats, setMembership, voteReport } from '../../services/teams.js'
+import { voteKpi } from './voteReport.js'
 
 export function renderTeamsTab(root) {
   let alive = true
@@ -8,6 +9,9 @@ export function renderTeamsTab(root) {
   let cachedTeams = []
   let cachedUsers = []
   let cachedStats = null
+  let cachedVoteReport = null
+  let voteReportState = 'loading'
+  let loadVersion = 0
 
   const message = h('p', { role: 'status', class: 'notice' }, 'Đang tải dữ liệu 8 Team…')
   const dashboardMount = h('div')
@@ -69,21 +73,23 @@ export function renderTeamsTab(root) {
       ...[
         ['Tổng nhân sự (Leader + Member)', totalMembers],
         ['Chưa phân team', unassignedCount],
-        ['Done hôm nay (Toàn hệ thống)', doneToday],
-        ['Tổng Done (Toàn hệ thống)', doneTotal],
       ].map(([label, val]) =>
         h('div', { class: 'team-kpi-box' },
           h('div', { class: 'team-kpi-label' }, label),
           h('div', { class: 'team-kpi-value' }, String(val))
         )
-      )
+      ),
+      voteKpi('Done hôm nay (Toàn hệ thống)', doneToday, cachedVoteReport, 'today', voteReportState),
+      voteKpi('Tổng Done (Toàn hệ thống)', doneTotal, cachedVoteReport, 'all', voteReportState)
     )
 
     // Lưới thẻ từng Team (bấm vào thẻ để lọc nhanh danh sách bên dưới)
     const teamCards = cachedTeams.map((t) => {
       const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
       const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
-      const st = statsMap[t.id] || { done_today: 0, done_total: 0 }
+      const todayRow = cachedVoteReport?.today?.rows?.find(r => r.team_id === t.id)
+      const allRow = cachedVoteReport?.all?.rows?.find(r => r.team_id === t.id)
+      const st = todayRow && allRow ? {done_today: todayRow.raw_count, done_total: allRow.raw_count} : statsMap[t.id] || { done_today: 0, done_total: 0 }
       const isSelected = selectedTeamFilter === t.id
 
       return h(
@@ -117,6 +123,9 @@ export function renderTeamsTab(root) {
           createForm
         ),
         kpiGrid,
+        h('p', { class: 'vote-report-meta' }, 'Thẻ team: lượt Done gốc, không nhân hệ số. Ô toàn hệ thống: vote sau quy đổi đã ghi nhận trong database.'),
+        voteReportState === 'ready' ? h('p', {class:'vote-report-meta'}, 'Lưu ý: backend hiện có luồng Done chưa ghi hệ số. Báo cáo phản ánh dữ liệu đã lưu, chưa xác nhận đầy đủ vote thực tế.') : null,
+        voteReportState === 'error' ? h('p', {class:'notice notice-err'}, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị; không dùng lượt gốc thay cho vote final.') : null,
         h('div', { class: 'team-overview-grid' }, ...teamCards)
       )
     )
@@ -270,19 +279,32 @@ export function renderTeamsTab(root) {
   }
 
   async function load() {
+    const version = ++loadVersion
+    cachedVoteReport = null
+    voteReportState = 'loading'
     try {
       const [teams, users, stats] = await Promise.all([
         listTeams(),
         directory(),
         dashboardStats(null),
       ])
-      if (!alive) return
+      if (!alive || version !== loadVersion) return
       cachedTeams = teams
       cachedUsers = users
       cachedStats = stats
       renderDashboard()
       renderAssignmentTable()
       say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
+      try {
+        const report = await voteReport()
+        if (!alive || version !== loadVersion) return
+        cachedVoteReport = report
+        voteReportState = 'ready'
+      } catch {
+        if (!alive || version !== loadVersion) return
+        voteReportState = 'error'
+      }
+      renderDashboard()
     } catch (err) {
       say(err.message, true)
     }
