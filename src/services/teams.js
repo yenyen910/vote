@@ -9,3 +9,4 @@ export const setMembership = (userId, teamId, role) =>
 
 // Admin-only report, both periods in one server snapshot.
 export const voteReport = () => rpcAuthed('admin_team_vote_report')
+export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
