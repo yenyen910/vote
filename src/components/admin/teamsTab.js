@@ -1,5 +1,6 @@
 import { h } from '../../utils/dom.js'
-import { listTeams, createTeam, directory, dashboardStats, setMembership, voteReport } from '../../services/teams.js'
+import { listTeams, createTeam, deleteTeam, directory, dashboardStats, setMembership, voteReport } from '../../services/teams.js'
+import { confirmDialog } from '../dialog.js'
 import { voteKpi } from './voteReport.js'
 
 export function renderTeamsTab(root) {
@@ -13,11 +14,11 @@ export function renderTeamsTab(root) {
   let voteReportState = 'loading'
   let loadVersion = 0
 
-  const message = h('p', { role: 'status', class: 'notice' }, 'Đang tải dữ liệu 8 Team…')
+  const message = h('p', { role: 'status', class: 'notice' }, 'Đang tải dữ liệu các Team…')
   const dashboardMount = h('div')
   const assignMount = h('div')
   const content = h('div', { class: 'team-stack' }, dashboardMount, assignMount)
-  root.append(h('h2', {}, 'Quản lý 8 Team & Phân quyền'), message, content)
+  root.append(h('h2', {}, 'Quản lý Team & Phân quyền'), message, content)
 
   const say = (text, error = false) => {
     if (!alive) return
@@ -34,7 +35,7 @@ export function renderTeamsTab(root) {
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
 
-    // Form tạo team mới (nếu cần thêm ngoài 8 team mặc định)
+    // Form tạo team mới
     const nameInput = h('input', {
       class: 'input',
       required: true,
@@ -83,14 +84,46 @@ export function renderTeamsTab(root) {
       voteKpi('Tổng Done (Toàn hệ thống)', doneTotal, cachedVoteReport, 'all', voteReportState)
     )
 
-    // Lưới thẻ từng Team (bấm vào thẻ để lọc nhanh danh sách bên dưới)
+    // Lưới thẻ từng Team (bấm vào thẻ để lọc, bấm nút Xóa để xóa team)
     const teamCards = cachedTeams.map((t) => {
       const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
       const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
-      const todayRow = cachedVoteReport?.today?.rows?.find(r => r.team_id === t.id)
-      const allRow = cachedVoteReport?.all?.rows?.find(r => r.team_id === t.id)
-      const st = todayRow && allRow ? {done_today: todayRow.raw_count, done_total: allRow.raw_count} : statsMap[t.id] || { done_today: 0, done_total: 0 }
+      const totalInTeam = leaders.length + memberCount
+      const todayRow = cachedVoteReport?.today?.rows?.find((r) => r.team_id === t.id)
+      const allRow = cachedVoteReport?.all?.rows?.find((r) => r.team_id === t.id)
+      const st = todayRow && allRow
+        ? { done_today: todayRow.raw_count, done_total: allRow.raw_count }
+        : statsMap[t.id] || { done_today: 0, done_total: 0 }
       const isSelected = selectedTeamFilter === t.id
+
+      const delBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm btn-text-danger',
+          style: 'padding: 2px 6px; font-size: 0.78rem;',
+          title: `Xóa ${t.name}`,
+          onclick: async (e) => {
+            e.stopPropagation() // Không kích hoạt lọc thẻ khi bấm Xóa
+            const extraNote = totalInTeam > 0
+              ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
+              : ''
+            if (!(await confirmDialog(`Xóa "${t.name}"?${extraNote}`, 'Xóa team'))) return
+
+            delBtn.disabled = true
+            try {
+              await deleteTeam(t.id)
+              if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
+              say(`Đã xóa ${t.name}.`)
+              await load()
+            } catch (err) {
+              say(err.message, true)
+              delBtn.disabled = false
+            }
+          },
+        },
+        'Xóa'
+      )
 
       return h(
         'section',
@@ -105,7 +138,10 @@ export function renderTeamsTab(root) {
         },
         h('div', { class: 'team-mini-top' },
           h('span', { class: 'team-mini-name' }, t.name),
-          h('span', { class: 'team-mini-count' }, `${leaders.length + memberCount} người`)
+          h('div', { style: 'display:flex;align-items:center;gap:6px;' },
+            h('span', { class: 'team-mini-count' }, `${totalInTeam} người`),
+            delBtn
+          )
         ),
         h('p', { style: 'margin: 4px 0; font-size: 0.85rem; color: #475569;' },
           `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
@@ -124,8 +160,8 @@ export function renderTeamsTab(root) {
         ),
         kpiGrid,
         h('p', { class: 'vote-report-meta' }, 'Thẻ team: lượt Done gốc, không nhân hệ số. Ô toàn hệ thống: vote sau quy đổi đã ghi nhận trong database.'),
-        voteReportState === 'ready' ? h('p', {class:'vote-report-meta'}, 'Lưu ý: backend hiện có luồng Done chưa ghi hệ số. Báo cáo phản ánh dữ liệu đã lưu, chưa xác nhận đầy đủ vote thực tế.') : null,
-        voteReportState === 'error' ? h('p', {class:'notice notice-err'}, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị; không dùng lượt gốc thay cho vote final.') : null,
+        voteReportState === 'ready' ? h('p', { class: 'vote-report-meta' }, 'Lưu ý: backend hiện có luồng Done chưa ghi hệ số. Báo cáo phản ánh dữ liệu đã lưu, chưa xác nhận đầy đủ vote thực tế.') : null,
+        voteReportState === 'error' ? h('p', { class: 'notice notice-err' }, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị; không dùng lượt gốc thay cho vote final.') : null,
         h('div', { class: 'team-overview-grid' }, ...teamCards)
       )
     )
