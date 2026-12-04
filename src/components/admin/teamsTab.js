@@ -57,18 +57,18 @@ export function renderTeamsTab(root) {
       'div',
       {
         style:
-          'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;',
+          'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0;',
       },
       h(
         'div',
         {
-          style: 'display:flex;align-items:center;justify-content:space-between;gap:4px;',
+          style: 'display:flex;align-items:center;justify-content:space-between;gap:6px;',
         },
         h(
           'span',
           {
             style:
-              'font-size:0.7rem;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.04em;',
+              'font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.04em;white-space:nowrap;',
           },
           title
         ),
@@ -77,7 +77,7 @@ export function renderTeamsTab(root) {
       h(
         'div',
         {
-          style: 'font-size:1.15rem;font-weight:800;color:#0f172a;line-height:1.2;',
+          style: 'font-size:1.18rem;font-weight:800;color:#0f172a;line-height:1.25;white-space:nowrap;',
         },
         `${Number(finalVote).toLocaleString('vi-VN')} vote`
       ),
@@ -85,7 +85,7 @@ export function renderTeamsTab(root) {
         'div',
         {
           style:
-            'margin-top:3px;padding-top:4px;border-top:1px dashed #cbd5e1;font-size:0.76rem;color:#334155;font-weight:500;',
+            'margin-top:3px;padding-top:5px;border-top:1px dashed #cbd5e1;font-size:0.78rem;color:#334155;font-weight:500;white-space:nowrap;',
         },
         `${Number(base).toLocaleString('vi-VN')} lượt vote`
       ),
@@ -94,14 +94,14 @@ export function renderTeamsTab(root) {
             'span',
             {
               style:
-                'align-self:flex-start;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:1px 6px;border-radius:999px;font-size:0.72rem;font-weight:600;',
+                'align-self:flex-start;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:2px 8px;border-radius:999px;font-size:0.73rem;font-weight:600;white-space:nowrap;',
             },
             `+${Number(bonus).toLocaleString('vi-VN')} bonus khung bão${multTag}`
           )
         : h(
             'span',
             {
-              style: 'margin-top:2px;font-size:0.72rem;color:#94a3b8;',
+              style: 'margin-top:2px;font-size:0.73rem;color:#94a3b8;white-space:nowrap;',
             },
             'Không có bonus'
           )
@@ -378,7 +378,14 @@ export function renderTeamsTab(root) {
               'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.'
             )
           : null,
-        h('div', { class: 'team-overview-grid' }, ...teamCards)
+        h(
+          'div',
+          {
+            class: 'team-overview-grid',
+            style: 'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
+          },
+          ...teamCards
+        )
       )
     )
   }
