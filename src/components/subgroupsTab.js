@@ -59,6 +59,7 @@ export function renderSubgroupsTab(container, user) {
     {
       type: 'button',
       class: 'btn btn-primary',
+      style: 'white-space:nowrap;',
       title: 'Import CSV thành viên (cột: name, sđt, zalo, email, nhóm)',
       onclick: () => csvInput.click(),
     },
@@ -70,10 +71,13 @@ export function renderSubgroupsTab(container, user) {
     { class: 'team-dash-card' },
     h(
       'div',
-      { class: 'team-dash-header', style: 'flex-wrap:wrap; gap:8px;' },
+      {
+        class: 'team-dash-header',
+        style: 'display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;',
+      },
       h(
         'h3',
-        {},
+        { style: 'margin:0;' },
         isAdmin
           ? 'Quản lý Nhóm nhỏ (Subgroup) & Giao KPI ngày'
           : `Nhóm nhỏ & Tiến độ KPI — ${user.team_name || 'Team'}`
@@ -81,11 +85,11 @@ export function renderSubgroupsTab(container, user) {
       h(
         'div',
         { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;' },
+        h('label', { style: 'font-size:13px; font-weight:600; white-space:nowrap;' }, 'Ngày KPI:'),
+        dateInput,
         csvInput,
         importCsvBtn,
-        h('label', { style: 'font-size:13px; font-weight:600;' }, 'Ngày KPI:'),
-        dateInput,
-        h('button', { class: 'btn', onclick: () => load() }, 'Làm mới')
+        h('button', { class: 'btn', style: 'white-space:nowrap;', onclick: () => load() }, 'Làm mới')
       )
     ),
     statusLine,
