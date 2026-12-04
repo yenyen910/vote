@@ -10,6 +10,27 @@ const count = (n, signed = false) => {
   return v
 }
 
+function formatDateVi(isoDate) {
+  if (!isoDate) return '—'
+  const [y, m, d] = String(isoDate).split('-')
+  return d && m && y ? `${d}/${m}/${y}` : isoDate
+}
+
+function formatTimeVn(iso) {
+  if (!iso) return ''
+  try {
+    return new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(iso))
+  } catch {
+    return iso
+  }
+}
+
 function buildBonusBadges(row) {
   const items = [2, 3, 5]
     .map((m) => {
@@ -162,33 +183,16 @@ function exportReport(model) {
 
 function showReport(model) {
   const { total } = model
-  const warnings = []
-  if (!model.reconciled) {
-    warnings.push(
-      `Chưa đối soát được số lượt hoặc điểm đã lưu: báo cáo ${fmt(total.base)} lượt, nguồn ${fmt(model.expected)} lượt.`
-    )
-  }
-  warnings.push(
-    'Báo cáo dựa trên points_earned đã lưu, không phải xác nhận từ ban tổ chức. Backend hiện có luồng Done chưa ghi hệ số; các lượt x1 cũ có thể bị thiếu điểm.'
-  )
-  if (total.mismatch) warnings.push(`${fmt(total.mismatch)} lượt có points_earned khác storm_multiplier. Báo cáo dùng points_earned.`)
-  if (total.missing_date) warnings.push(`${fmt(total.missing_date)} lượt thiếu ngày Done; chỉ có trong báo cáo toàn thời gian.`)
-  if (total.unknown) warnings.push(`${fmt(total.unknown)} lượt chưa có hệ số thực tế. Không tự quy về x1.`)
+  const timeLabel = formatTimeVn(model.asOf)
+  const metaText =
+    model.period === 'today'
+      ? `Ngày ${formatDateVi(model.date)}${timeLabel ? ` • Cập nhật lúc ${timeLabel}` : ''}`
+      : `Toàn thời gian • Cập nhật lúc ${formatDateVi(model.date)}${timeLabel ? ` ${timeLabel}` : ''}`
 
   const body = h(
     'div',
     {},
-    h(
-      'p',
-      { class: 'vote-report-meta' },
-      `${model.period === 'today' ? 'Ngày ' + model.date : 'Toàn thời gian'} • ${model.timezone} • Dữ liệu tại ${model.asOf}`
-    ),
-    ...warnings.map((t) => h('p', { class: 'notice notice-err' }, t)),
-    h(
-      'p',
-      {},
-      'Lượt gốc = x1 + x2 + x3 + x5 + chưa rõ. Vote final = x1 + 2×x2 + 3×x3 + 5×x5 (chỉ xác nhận khi đủ dữ liệu).'
-    ),
+    h('p', { class: 'vote-report-meta', style: 'margin:0 0 10px;font-size:0.84rem;color:#64748b;' }, metaText),
     h(
       'div',
       { class: 'table-wrap' },
