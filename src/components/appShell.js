@@ -1,6 +1,13 @@
 import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
 
+const ROLE_LABELS = {
+  [ROLES.ADMIN]: 'Admin',
+  [ROLES.LEADER]: 'Leader',
+  [ROLES.REVIEWER]: 'Rà soát vote',
+  [ROLES.MEMBER]: 'Member',
+}
+
 // Khung chung: thanh trên + vùng nội dung.
 // menu: [{ label, onClick }] là các mục hiện khi bấm vào tài khoản (luôn có thêm "Đăng xuất" ở cuối).
 export function renderShell(root, user, onLogout, menu = []) {
@@ -12,10 +19,15 @@ export function renderShell(root, user, onLogout, menu = []) {
     ...[...menu.map((m) => item(m.label, m.onClick)),
       menu.length ? h('hr', { class: 'menu-sep' }) : null,
       item('Đăng xuất', onLogout, 'menu-danger')].filter(Boolean))
+
+  const roleText = ROLE_LABELS[user.role] || (user.is_reviewer ? 'Rà soát vote' : 'Member')
+  const groupTag = [user.team_name, user.subgroup_name].filter(Boolean).join(' • ')
+
   const btn = h('button', { class: 'who-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (pop.hidden ? open() : close()) },
     h('span', { class: 'avatar' }, user.name.trim().charAt(0).toUpperCase()),
     h('span', { class: 'who-name' }, user.name),
-    h('span', { class: 'role-tag' }, ({ [ROLES.ADMIN]: 'Admin', [ROLES.LEADER]: 'Leader', [ROLES.MEMBER]: 'Member' })[user.role] || 'Unknown'),
+    groupTag ? h('span', { class: 'role-tag', style: 'background:#eef2ff; color:#283365;' }, groupTag) : null,
+    h('span', { class: 'role-tag' }, roleText),
     h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
   const who = h('div', { class: 'who' }, btn, pop)
 
