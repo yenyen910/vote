@@ -8,27 +8,36 @@ import {
   setMembership,
   voteReport,
   teamDailyHistory,
+  listAdmins,
+  adminVoteStats,
+  adminDailyHistory,
 } from '../../services/teams.js'
 import { confirmDialog } from '../dialog.js'
 import { voteKpi, summarizeVoteRows } from './voteReport.js'
 
 export function renderTeamsTab(root) {
   let alive = true
+  let viewSite = 'ALL' // 'ALL' | 'TEAMS' | 'ADMINS'
   let selectedTeamFilter = 'ALL'
   const expandedTeamHistory = new Set()
+  const expandedAdminHistory = new Set()
   let searchQuery = ''
   let cachedTeams = []
   let cachedUsers = []
+  let cachedAdmins = []
   let cachedStats = null
   let cachedVoteReport = null
   let cachedTeamHistory = []
+  let cachedAdminStats = []
+  let cachedAdminHistory = []
   let voteReportState = 'loading'
   let loadVersion = 0
 
   const message = h('p', { role: 'status', class: 'notice' }, 'Đang tải dữ liệu các Team…')
   const dashboardMount = h('div')
+  const adminsMount = h('div')
   const assignMount = h('div')
-  const content = h('div', { class: 'team-stack' }, dashboardMount, assignMount)
+  const content = h('div', { class: 'team-stack' }, dashboardMount, adminsMount, assignMount)
   root.append(h('h2', {}, 'Quản lý Team & Phân quyền'), message, content)
 
   const say = (text, error = false) => {
@@ -105,6 +114,104 @@ export function renderTeamsTab(root) {
             },
             'Không có bonus'
           )
+    )
+  }
+
+  function buildDailyPanel(days, onClose) {
+    return h(
+      'div',
+      {
+        style:
+          'margin-top:4px;padding:8px 10px;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;font-size:0.78rem;',
+        onclick: (e) => e.stopPropagation(),
+      },
+      h(
+        'div',
+        {
+          style:
+            'font-weight:700;color:#334155;margin-bottom:6px;display:flex;justify-content:space-between;',
+        },
+        h('span', {}, `Lịch sử theo ngày (${days.length} ngày)`),
+        h(
+          'span',
+          {
+            style: 'cursor:pointer;color:#64748b;font-weight:500;',
+            onclick: onClose,
+          },
+          'Thu gọn ✕'
+        )
+      ),
+      days.length
+        ? h(
+            'div',
+            {
+              style:
+                'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;',
+            },
+            ...days.map((d) => {
+              const bonusText =
+                Number(d.bonus_votes) > 0
+                  ? ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote + ${Number(d.bonus_votes).toLocaleString('vi-VN')} bonus)`
+                  : ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote)`
+              return h(
+                'div',
+                {
+                  style:
+                    'display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px dashed #e2e8f0;',
+                },
+                h('span', { style: 'font-weight:600;color:#0f172a;' }, formatDateVi(d.vote_date)),
+                h(
+                  'span',
+                  { style: 'color:#334155;' },
+                  h('strong', {}, `${Number(d.final_votes).toLocaleString('vi-VN')} vote`),
+                  h('span', { style: 'color:#64748b;font-size:0.74rem;' }, bonusText)
+                )
+              )
+            })
+          )
+        : h(
+            'div',
+            { style: 'color:#94a3b8;font-style:italic;' },
+            'Chưa có dữ liệu vote theo ngày.'
+          )
+    )
+  }
+
+  function buildSiteSwitcher() {
+    const tabs = [
+      { id: 'ALL', label: `Tất cả (${cachedTeams.length + cachedAdmins.length})` },
+      { id: 'TEAMS', label: `Các Team (${cachedTeams.length})` },
+      { id: 'ADMINS', label: `Admin (${cachedAdmins.length})` },
+    ]
+
+    return h(
+      'div',
+      {
+        role: 'tablist',
+        'aria-label': 'Chuyển chế độ xem Team và Admin',
+        style:
+          'display:inline-flex;align-items:center;gap:4px;padding:4px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:10px;margin:4px 0 12px;',
+      },
+      ...tabs.map((tab) => {
+        const active = viewSite === tab.id
+        return h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': active ? 'true' : 'false',
+            style: active
+              ? 'background:#0f172a;color:#ffffff;border:none;border-radius:7px;padding:6px 14px;font-size:0.84rem;font-weight:700;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,0.12);'
+              : 'background:transparent;color:#475569;border:none;border-radius:7px;padding:6px 14px;font-size:0.84rem;font-weight:600;cursor:pointer;',
+            onclick: () => {
+              viewSite = tab.id
+              renderDashboard()
+              renderAdminsSection()
+            },
+          },
+          tab.label
+        )
+      })
     )
   }
 
@@ -189,17 +296,201 @@ export function renderTeamsTab(root) {
       voteKpi('Tổng Done (Toàn hệ thống)', doneTotal, cachedVoteReport, 'all', voteReportState)
     )
 
-    const teamCards = cachedTeams.map((t) => {
-      const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
-      const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
-      const totalInTeam = leaders.length + memberCount
+    const showTeams = viewSite === 'ALL' || viewSite === 'TEAMS'
 
-      const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
-      const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
-      const allRow = allSummaryMap[t.id] || allSummaryMap[t.name]
-      const isSelected = selectedTeamFilter === t.id
-      const isHistoryOpen = expandedTeamHistory.has(t.id)
-      const teamDays = historyByTeam[t.id] || []
+    const teamCards = showTeams
+      ? cachedTeams.map((t) => {
+          const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
+          const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
+          const totalInTeam = leaders.length + memberCount
+
+          const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
+          const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
+          const allRow = allSummaryMap[t.id] || allSummaryMap[t.name]
+          const isSelected = selectedTeamFilter === t.id
+          const isHistoryOpen = expandedTeamHistory.has(t.id)
+          const teamDays = historyByTeam[t.id] || []
+
+          const historyToggleBtn = h(
+            'button',
+            {
+              type: 'button',
+              title: 'Xem lịch sử vote qua từng ngày',
+              'aria-label': 'Xem lịch sử vote qua từng ngày',
+              style: `background:${isHistoryOpen ? '#1e293b' : '#e2e8f0'};color:${isHistoryOpen ? '#fff' : '#334155'};border:none;border-radius:999px;padding:1px 7px;font-size:0.75rem;font-weight:700;cursor:pointer;line-height:1.3;`,
+              onclick: (e) => {
+                e.stopPropagation()
+                if (expandedTeamHistory.has(t.id)) {
+                  expandedTeamHistory.delete(t.id)
+                } else {
+                  expandedTeamHistory.add(t.id)
+                }
+                renderDashboard()
+              },
+            },
+            isHistoryOpen ? '▴' : '▾'
+          )
+
+          const delBtn = h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm btn-text-danger',
+              style: 'padding: 2px 6px; font-size: 0.78rem;',
+              title: `Xóa ${t.name}`,
+              onclick: async (e) => {
+                e.stopPropagation()
+                const extraNote =
+                  totalInTeam > 0
+                    ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
+                    : ''
+                if (!(await confirmDialog(`Xóa "${t.name}"?${extraNote}`, 'Xóa team'))) return
+
+                delBtn.disabled = true
+                try {
+                  await deleteTeam(t.id)
+                  if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
+                  say(`Đã xóa ${t.name}.`)
+                  await load()
+                } catch (err) {
+                  say(err.message, true)
+                  delBtn.disabled = false
+                }
+              },
+            },
+            'Xóa'
+          )
+
+          const dailyPanel = isHistoryOpen
+            ? buildDailyPanel(teamDays, () => {
+                expandedTeamHistory.delete(t.id)
+                renderDashboard()
+              })
+            : null
+
+          return h(
+            'section',
+            {
+              class: 'team-mini-card',
+              style: `display:flex;flex-direction:column;gap:8px;${
+                isSelected
+                  ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;'
+                  : ''
+              }`,
+              onclick: () => {
+                selectedTeamFilter = isSelected ? 'ALL' : t.id
+                renderDashboard()
+                renderAssignmentTable()
+              },
+            },
+            h(
+              'div',
+              { class: 'team-mini-top' },
+              h('span', { class: 'team-mini-name' }, t.name),
+              h(
+                'div',
+                { style: 'display:flex;align-items:center;gap:6px;' },
+                h('span', { class: 'team-mini-count' }, `${totalInTeam} người`),
+                delBtn
+              )
+            ),
+            h(
+              'div',
+              {
+                style:
+                  'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+              },
+              `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
+            ),
+            h(
+              'div',
+              {
+                style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
+              },
+              buildMetricBox('Hôm nay', todayRow, stFallback.done_today, null),
+              buildMetricBox('Tổng cộng', allRow, stFallback.done_total, historyToggleBtn)
+            ),
+            dailyPanel
+          )
+        })
+      : []
+
+    dashboardMount.replaceChildren(
+      h(
+        'div',
+        { class: 'team-dash-card' },
+        h(
+          'div',
+          { class: 'team-dash-header' },
+          h('h3', {}, 'Dashboard Tổng Quan Các Team & Admin'),
+          createForm
+        ),
+        kpiGrid,
+        buildSiteSwitcher(),
+        voteReportState === 'error'
+          ? h(
+              'p',
+              { class: 'notice notice-err' },
+              'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.'
+            )
+          : null,
+        showTeams
+          ? h(
+              'div',
+              {
+                class: 'team-overview-grid',
+                style:
+                  'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
+              },
+              ...teamCards
+            )
+          : null
+      )
+    )
+  }
+
+  function renderAdminsSection() {
+    const showAdmins = viewSite === 'ALL' || viewSite === 'ADMINS'
+    if (!showAdmins || !cachedAdmins.length) {
+      adminsMount.replaceChildren()
+      return
+    }
+
+    const statsByAdmin = Object.fromEntries(cachedAdminStats.map((s) => [s.admin_id, s]))
+    const historyByAdmin = {}
+    for (const item of cachedAdminHistory) {
+      if (!historyByAdmin[item.admin_id]) historyByAdmin[item.admin_id] = []
+      historyByAdmin[item.admin_id].push(item)
+    }
+
+    const adminCards = cachedAdmins.map((adm) => {
+      const st = statsByAdmin[adm.id]
+      const todayRow = st
+        ? {
+            base: Number(st.today_base || 0),
+            bonus: Number(st.today_bonus || 0),
+            final: Number(st.today_final || 0),
+            x2: Number(st.today_x2 || 0),
+            x3: Number(st.today_x3 || 0),
+            x4: Number(st.today_x4 || 0),
+            x5: Number(st.today_x5 || 0),
+          }
+        : { base: 0, bonus: 0, final: 0 }
+
+      const allRow = st
+        ? {
+            base: Number(st.all_base || 0),
+            bonus: Number(st.all_bonus || 0),
+            final: Number(st.all_final || 0),
+            x2: Number(st.all_x2 || 0),
+            x3: Number(st.all_x3 || 0),
+            x4: Number(st.all_x4 || 0),
+            x5: Number(st.all_x5 || 0),
+          }
+        : { base: 0, bonus: 0, final: 0 }
+
+      const isHistoryOpen = expandedAdminHistory.has(adm.id)
+      const adminDays = historyByAdmin[adm.id] || []
 
       const historyToggleBtn = h(
         'button',
@@ -210,181 +501,75 @@ export function renderTeamsTab(root) {
           style: `background:${isHistoryOpen ? '#1e293b' : '#e2e8f0'};color:${isHistoryOpen ? '#fff' : '#334155'};border:none;border-radius:999px;padding:1px 7px;font-size:0.75rem;font-weight:700;cursor:pointer;line-height:1.3;`,
           onclick: (e) => {
             e.stopPropagation()
-            if (expandedTeamHistory.has(t.id)) {
-              expandedTeamHistory.delete(t.id)
+            if (expandedAdminHistory.has(adm.id)) {
+              expandedAdminHistory.delete(adm.id)
             } else {
-              expandedTeamHistory.add(t.id)
+              expandedAdminHistory.add(adm.id)
             }
-            renderDashboard()
+            renderAdminsSection()
           },
         },
         isHistoryOpen ? '▴' : '▾'
       )
 
-      const delBtn = h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-ghost btn-sm btn-text-danger',
-          style: 'padding: 2px 6px; font-size: 0.78rem;',
-          title: `Xóa ${t.name}`,
-          onclick: async (e) => {
-            e.stopPropagation()
-            const extraNote =
-              totalInTeam > 0
-                ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
-                : ''
-            if (!(await confirmDialog(`Xóa "${t.name}"?${extraNote}`, 'Xóa team'))) return
-
-            delBtn.disabled = true
-            try {
-              await deleteTeam(t.id)
-              if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
-              say(`Đã xóa ${t.name}.`)
-              await load()
-            } catch (err) {
-              say(err.message, true)
-              delBtn.disabled = false
-            }
-          },
-        },
-        'Xóa'
-      )
-
       const dailyPanel = isHistoryOpen
-        ? h(
-            'div',
-            {
-              style:
-                'margin-top:4px;padding:8px 10px;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;font-size:0.78rem;',
-              onclick: (e) => e.stopPropagation(),
-            },
-            h(
-              'div',
-              {
-                style:
-                  'font-weight:700;color:#334155;margin-bottom:6px;display:flex;justify-content:space-between;',
-              },
-              h('span', {}, `Lịch sử theo ngày (${teamDays.length} ngày)`),
-              h(
-                'span',
-                {
-                  style: 'cursor:pointer;color:#64748b;font-weight:500;',
-                  onclick: () => {
-                    expandedTeamHistory.delete(t.id)
-                    renderDashboard()
-                  },
-                },
-                'Thu gọn ✕'
-              )
-            ),
-            teamDays.length
-              ? h(
-                  'div',
-                  {
-                    style:
-                      'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;',
-                  },
-                  ...teamDays.map((d) => {
-                    const bonusText =
-                      Number(d.bonus_votes) > 0
-                        ? ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote + ${Number(d.bonus_votes).toLocaleString('vi-VN')} bonus)`
-                        : ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote)`
-                    return h(
-                      'div',
-                      {
-                        style:
-                          'display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px dashed #e2e8f0;',
-                      },
-                      h('span', { style: 'font-weight:600;color:#0f172a;' }, formatDateVi(d.vote_date)),
-                      h(
-                        'span',
-                        { style: 'color:#334155;' },
-                        h('strong', {}, `${Number(d.final_votes).toLocaleString('vi-VN')} vote`),
-                        h('span', { style: 'color:#64748b;font-size:0.74rem;' }, bonusText)
-                      )
-                    )
-                  })
-                )
-              : h(
-                  'div',
-                  { style: 'color:#94a3b8;font-style:italic;' },
-                  'Chưa có dữ liệu vote theo ngày.'
-                )
-          )
+        ? buildDailyPanel(adminDays, () => {
+            expandedAdminHistory.delete(adm.id)
+            renderAdminsSection()
+          })
         : null
 
       return h(
         'section',
         {
           class: 'team-mini-card',
-          style: `display:flex;flex-direction:column;gap:8px;${
-            isSelected
-              ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;'
-              : ''
-          }`,
-          onclick: () => {
-            selectedTeamFilter = isSelected ? 'ALL' : t.id
-            renderDashboard()
-            renderAssignmentTable()
-          },
+          style: 'display:flex;flex-direction:column;gap:8px;cursor:default;',
         },
         h(
           'div',
           { class: 'team-mini-top' },
-          h('span', { class: 'team-mini-name' }, t.name),
+          h('span', { class: 'team-mini-name' }, adm.name),
           h(
-            'div',
-            { style: 'display:flex;align-items:center;gap:6px;' },
-            h('span', { class: 'team-mini-count' }, `${totalInTeam} người`),
-            delBtn
+            'span',
+            {
+              class: 'team-mini-count',
+              style: 'background:#ede9fe;color:#5b21b6;font-weight:700;',
+            },
+            'Admin'
           )
         ),
-        h(
-          'div',
-          {
-            style:
-              'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
-          },
-          `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
-        ),
+        adm.code
+          ? h('div', { style: 'font-size:0.8rem;color:#64748b;' }, `Mã code: ${adm.code}`)
+          : null,
         h(
           'div',
           {
             style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
           },
-          buildMetricBox('Hôm nay', todayRow, stFallback.done_today, null),
-          buildMetricBox('Tổng cộng', allRow, stFallback.done_total, historyToggleBtn)
+          buildMetricBox('Hôm nay', todayRow, 0, null),
+          buildMetricBox('Tổng cộng', allRow, 0, historyToggleBtn)
         ),
         dailyPanel
       )
     })
 
-    dashboardMount.replaceChildren(
+    adminsMount.replaceChildren(
       h(
         'div',
         { class: 'team-dash-card' },
         h(
           'div',
           { class: 'team-dash-header' },
-          h('h3', {}, 'Dashboard Tổng Quan Các Team (Bấm vào thẻ team để lọc)'),
-          createForm
+          h('h3', {}, `Thống Kê Vote Của Từng Admin (${cachedAdmins.length} Admin)`)
         ),
-        kpiGrid,
-        voteReportState === 'error'
-          ? h(
-              'p',
-              { class: 'notice notice-err' },
-              'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.'
-            )
-          : null,
         h(
           'div',
           {
             class: 'team-overview-grid',
-            style: 'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
+            style:
+              'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
           },
-          ...teamCards
+          ...adminCards
         )
       )
     )
@@ -554,32 +739,40 @@ export function renderTeamsTab(root) {
     cachedVoteReport = null
     voteReportState = 'loading'
     try {
-      const [teams, users, stats] = await Promise.all([
+      const [teams, users, stats, admins] = await Promise.all([
         listTeams(),
         directory(),
         dashboardStats(null),
+        listAdmins().catch(() => []),
       ])
       if (!alive || version !== loadVersion) return
       cachedTeams = teams
       cachedUsers = users
       cachedStats = stats
+      cachedAdmins = Array.isArray(admins) ? admins : []
       renderDashboard()
+      renderAdminsSection()
       renderAssignmentTable()
       say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
       try {
-        const [report, history] = await Promise.all([
+        const [report, tHistory, aStats, aHistory] = await Promise.all([
           voteReport(),
           teamDailyHistory().catch(() => []),
+          adminVoteStats().catch(() => []),
+          adminDailyHistory().catch(() => []),
         ])
         if (!alive || version !== loadVersion) return
         cachedVoteReport = report
-        cachedTeamHistory = Array.isArray(history) ? history : []
+        cachedTeamHistory = Array.isArray(tHistory) ? tHistory : []
+        cachedAdminStats = Array.isArray(aStats) ? aStats : []
+        cachedAdminHistory = Array.isArray(aHistory) ? aHistory : []
         voteReportState = 'ready'
       } catch {
         if (!alive || version !== loadVersion) return
         voteReportState = 'error'
       }
       renderDashboard()
+      renderAdminsSection()
     } catch (err) {
       say(err.message, true)
     }
