@@ -19,7 +19,7 @@ import { parseMembersCsv } from '../../utils/memberCsv.js'
 
 export function renderTeamsTab(root) {
   let alive = true
-  let viewSite = 'ALL' // 'ALL' | 'TEAMS' | 'ADMINS'
+  let viewSite = 'TEAMS' // 'ALL' | 'TEAMS' | 'ADMINS'
   let selectedTeamFilter = 'ALL'
   const expandedTeamHistory = new Set()
   const expandedAdminHistory = new Set()
@@ -258,12 +258,17 @@ export function renderTeamsTab(root) {
       required: true,
       placeholder: 'Tên team mới (VD: Team 9)',
       'aria-label': 'Tên team mới',
+      style: 'width:210px;',
     })
-    const addBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, '+ Tạo team')
+    const addBtn = h(
+      'button',
+      { class: 'btn btn-primary', type: 'submit', style: 'white-space:nowrap;' },
+      '+ Tạo team'
+    )
     const createForm = h(
       'form',
       {
-        class: 'toolbar',
+        style: 'display:inline-flex;align-items:center;gap:8px;margin:0;',
         onsubmit: async (e) => {
           e.preventDefault()
           if (!nameInput.value.trim()) return
@@ -318,6 +323,7 @@ export function renderTeamsTab(root) {
       {
         type: 'button',
         class: 'btn btn-primary',
+        style: 'white-space:nowrap;',
         title: 'Import CSV (cột: name, sđt, zalo, email, role, team, nhóm)',
         onclick: () => csvInput.click(),
       },
@@ -467,14 +473,17 @@ export function renderTeamsTab(root) {
         { class: 'team-dash-card' },
         h(
           'div',
-          { class: 'team-dash-header', style: 'flex-wrap:wrap;gap:8px;' },
-          h('h3', {}, 'Dashboard Tổng Quan Các Team & Admin'),
+          {
+            class: 'team-dash-header',
+            style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;',
+          },
+          h('h3', { style: 'margin:0;' }, 'Dashboard Tổng Quan Các Team & Admin'),
           h(
             'div',
-            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:nowrap;' },
+            createForm,
             csvInput,
-            importBtn,
-            createForm
+            importBtn
           )
         ),
         kpiGrid,
