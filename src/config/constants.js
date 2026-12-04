@@ -1,13 +1,13 @@
 export const STORAGE_KEY = 'bb_code'
-export const ROLES = { MEMBER: 'member', ADMIN: 'admin', LEADER: 'leader' }
+export const ROLES = { MEMBER: 'member', REVIEWER: 'reviewer', ADMIN: 'admin', LEADER: 'leader' }
 
 export const TEAM_UI = import.meta.env.VITE_ENABLE_TEAM_UI !== 'false'
 
-export const PER_MEMBER = 3 // số account mỗi member (khớp hàm _fill trong sql/02)
-export const DEFAULT_COOLDOWN_HOURS = 1 // khớp settings.default_cooldown_hours
-export const COOLDOWN_PRESETS = [24, 168] // nút nhanh ngoài mặc định: 24 giờ, 7 ngày
-export const PAGE_SIZE = 100 // số dòng bảng admin hiển thị mỗi lần
-export const MAIL_CHUNK = 50 // số email gửi mỗi lần gọi Edge Function
+export const PER_MEMBER = 3
+export const DEFAULT_COOLDOWN_HOURS = 1
+export const COOLDOWN_PRESETS = [24, 168]
+export const PAGE_SIZE = 100
+export const MAIL_CHUNK = 50
 
 export const TYPES = { fb: 'Facebook', gmail: 'Gmail' }
 export const STATES = { free: 'Sẵn sàng', assigned: 'Đang làm', cooldown: 'Đếm ngược', off: 'Tạm khóa' }
@@ -19,7 +19,7 @@ export const USE_REALTIME = import.meta.env.VITE_REALTIME !== 'off'
 export const EVENTS = { DONE: 'bb:done' }
 
 export const CSV_COLUMNS = {
-  members: ['name', 'zalo', 'email', 'thread', 'role'],
+  members: ['name', 'zalo', 'email', 'thread', 'role', 'team', 'subgroup'],
   accounts: ['type', 'identifier', 'secret_ref', 'cooldown_hours'],
 }
 
@@ -31,6 +31,9 @@ export const ERRORS = {
   SELF_DELETE: 'Không thể tự xóa chính mình.',
   INVALID_SETTING: 'Giá trị cài đặt không hợp lệ.',
   LEADER_REQUIRES_TEAM: 'Leader bắt buộc phải thuộc một Team.',
+  MAX_10_SUBGROUPS_PER_TEAM: 'Mỗi Team lớn chỉ được tạo tối đa 10 nhóm nhỏ.',
+  SUBGROUP_TEAM_MISMATCH: 'Nhóm nhỏ không thuộc Team của thành viên này.',
+  NO_SUBGROUP_ASSIGNED: 'Bạn chưa được phân vào nhóm nhỏ nào.',
 }
 export const DEFAULT_ERROR = 'Có lỗi xảy ra. Thử lại sau.'
 export const SHARED_TABS = []
