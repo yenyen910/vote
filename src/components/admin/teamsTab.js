@@ -284,6 +284,46 @@ export function renderTeamsTab(root) {
       addBtn
     )
 
+    const csvInput = h('input', {
+      type: 'file',
+      accept: '.csv,text/csv',
+      style: 'display:none;',
+      onchange: async (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file) return
+        importBtn.disabled = true
+        try {
+          const text = await file.text()
+          const parsedRows = parseMembersCsv(text, 'team')
+          const res = await importTeamMembersCsv(parsedRows)
+          const errNote = res.errors?.length
+            ? ` | Lỗi ${res.errors.length} dòng: ${res.errors[0]}`
+            : ''
+          say(
+            `Import xong: thêm mới ${res.inserted}, cập nhật ${res.updated}.${errNote}`,
+            Boolean(res.errors?.length)
+          )
+          await load()
+        } catch (err) {
+          say(err.message, true)
+        } finally {
+          importBtn.disabled = false
+        }
+      },
+    })
+
+    const importBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-primary',
+        title: 'Import CSV (cột: name, sđt, zalo, email, role, team, nhóm)',
+        onclick: () => csvInput.click(),
+      },
+      'Import CSV'
+    )
+
     const kpiGrid = h(
       'div',
       { class: 'team-kpi-grid' },
@@ -427,9 +467,15 @@ export function renderTeamsTab(root) {
         { class: 'team-dash-card' },
         h(
           'div',
-          { class: 'team-dash-header' },
+          { class: 'team-dash-header', style: 'flex-wrap:wrap;gap:8px;' },
           h('h3', {}, 'Dashboard Tổng Quan Các Team & Admin'),
-          createForm
+          h(
+            'div',
+            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+            csvInput,
+            importBtn,
+            createForm
+          )
         ),
         kpiGrid,
         buildSiteSwitcher(),
@@ -651,46 +697,6 @@ export function renderTeamsTab(root) {
       },
     })
 
-    const csvInput = h('input', {
-      type: 'file',
-      accept: '.csv,text/csv',
-      style: 'display:none;',
-      onchange: async (e) => {
-        const file = e.target.files?.[0]
-        e.target.value = ''
-        if (!file) return
-        importBtn.disabled = true
-        try {
-          const text = await file.text()
-          const parsedRows = parseMembersCsv(text, 'team')
-          const res = await importTeamMembersCsv(parsedRows)
-          const errNote = res.errors?.length
-            ? ` | Lỗi ${res.errors.length} dòng: ${res.errors[0]}`
-            : ''
-          say(
-            `Import xong: thêm mới ${res.inserted}, cập nhật ${res.updated}.${errNote}`,
-            Boolean(res.errors?.length)
-          )
-          await load()
-        } catch (err) {
-          say(err.message, true)
-        } finally {
-          importBtn.disabled = false
-        }
-      },
-    })
-
-    const importBtn = h(
-      'button',
-      {
-        type: 'button',
-        class: 'btn btn-primary',
-        title: 'Import CSV (cột: name, sđt, zalo, email, role, team, nhóm)',
-        onclick: () => csvInput.click(),
-      },
-      'Import CSV'
-    )
-
     const tbody = h('tbody')
     for (const u of filteredUsers) {
       const teamSelect = h(
@@ -757,13 +763,7 @@ export function renderTeamsTab(root) {
           'div',
           { class: 'team-dash-header', style: 'flex-wrap:wrap;gap:8px;' },
           h('h3', {}, `Phân bổ nhân sự (${filteredUsers.length} hiển thị)`),
-          h(
-            'div',
-            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
-            searchInput,
-            csvInput,
-            importBtn
-          )
+          searchInput
         ),
         filterPills,
         h(
