@@ -6,7 +6,7 @@ import './styles/shell.css'
 import './styles/accounts.css'
 import './styles/leaderboard.css'
 import './styles/admin.css'
-import './styles/storm.css';
+import './styles/storm.css'
 import './styles/leader.css'
 import { restore, logout } from './services/auth.js'
 import { ROLES, TEAM_UI } from './config/constants.js'
@@ -17,15 +17,17 @@ import { renderLeader } from './pages/leader.js'
 import { h } from './utils/dom.js'
 
 const app = document.getElementById('app')
-let stop = null // hàm dọn dẹp của trang hiện tại (dừng polling, realtime)
+let stop = null
 
 function show(user) {
   stop?.(); stop = null
   app.replaceChildren()
   if (!user) return renderLogin(app, show)
+  const isMemberOrReviewer = user.role === ROLES.MEMBER || user.role === ROLES.REVIEWER || user.is_reviewer
   const page = user.role === ROLES.ADMIN ? renderAdmin
-    : user.role === ROLES.MEMBER ? renderMember
-    : user.role === ROLES.LEADER && TEAM_UI ? renderLeader : null
+    : user.role === ROLES.LEADER && TEAM_UI ? renderLeader
+    : isMemberOrReviewer ? renderMember
+    : null
   if (!page) {
     app.append(h('main', { class: 'page' }, h('p', { class: 'notice' }, 'Vai trò này chưa được bật trên môi trường hiện tại.'),
       h('button', { class: 'btn', onclick: () => { logout(); show(null) } }, 'Đăng xuất')))
