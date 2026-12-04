@@ -1,8 +1,8 @@
-// Thêm 2 import này ở đầu file src/pages/leader.js:
+import { renderShell } from '../components/appShell.js'
 import { renderSubgroupsTab } from '../components/subgroupsTab.js'
 import { renderReviewTab } from '../components/reviewTab.js'
+// ... giữ nguyên các import cũ khác của leader.js (mountTabs, renderLeaderTeamTab, renderLeaderWorkTab...)
 
-// Và cập nhật mảng tab trong renderLeader:
 export function renderLeader(root, user, onLogout) {
   const { main } = renderShell(root, user, onLogout)
   const tabs = mountTabs(
