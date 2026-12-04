@@ -61,12 +61,16 @@ export function renderTeamsTab(root) {
       .filter((m) => (row?.[`x${m}`] || 0) > 0)
       .map((m) => `x${m}`)
     const multTag = activeMults.length ? ` (${activeMults.join(', ')})` : ''
+    const bonusLabel =
+      activeMults.length > 1
+        ? `+${Number(bonus).toLocaleString('vi-VN')} bonus bão${multTag}`
+        : `+${Number(bonus).toLocaleString('vi-VN')} bonus khung bão${multTag}`
 
     return h(
       'div',
       {
         style:
-          'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0;',
+          'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 11px;display:flex;flex-direction:column;gap:4px;min-width:0;box-sizing:border-box;',
       },
       h(
         'div',
@@ -103,14 +107,14 @@ export function renderTeamsTab(root) {
             'span',
             {
               style:
-                'align-self:flex-start;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:2px 8px;border-radius:999px;font-size:0.73rem;font-weight:600;white-space:nowrap;',
+                'align-self:flex-start;max-width:100%;box-sizing:border-box;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:3px 8px;border-radius:8px;font-size:0.72rem;font-weight:600;line-height:1.25;white-space:normal;word-break:break-word;',
             },
-            `+${Number(bonus).toLocaleString('vi-VN')} bonus khung bão${multTag}`
+            bonusLabel
           )
         : h(
             'span',
             {
-              style: 'margin-top:2px;font-size:0.73rem;color:#94a3b8;white-space:nowrap;',
+              style: 'margin-top:2px;font-size:0.72rem;color:#94a3b8;white-space:nowrap;',
             },
             'Không có bonus'
           )
@@ -372,7 +376,7 @@ export function renderTeamsTab(root) {
             'section',
             {
               class: 'team-mini-card',
-              style: `display:flex;flex-direction:column;gap:8px;${
+              style: `display:flex;flex-direction:column;gap:8px;min-width:0;${
                 isSelected
                   ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;'
                   : ''
@@ -440,7 +444,7 @@ export function renderTeamsTab(root) {
               {
                 class: 'team-overview-grid',
                 style:
-                  'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
+                  'display:grid;grid-template-columns:repeat(auto-fill, minmax(400px, 1fr));gap:14px;',
               },
               ...teamCards
             )
@@ -523,7 +527,7 @@ export function renderTeamsTab(root) {
         'section',
         {
           class: 'team-mini-card',
-          style: 'display:flex;flex-direction:column;gap:8px;cursor:default;',
+          style: 'display:flex;flex-direction:column;gap:8px;cursor:default;min-width:0;',
         },
         h(
           'div',
@@ -567,7 +571,7 @@ export function renderTeamsTab(root) {
           {
             class: 'team-overview-grid',
             style:
-              'display:grid;grid-template-columns:repeat(auto-fill, minmax(360px, 1fr));gap:14px;',
+              'display:grid;grid-template-columns:repeat(auto-fill, minmax(400px, 1fr));gap:14px;',
           },
           ...adminCards
         )
