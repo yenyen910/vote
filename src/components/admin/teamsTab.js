@@ -78,7 +78,7 @@ export function renderTeamsTab(root) {
           style:
             'margin-top:3px;padding-top:4px;border-top:1px dashed #cbd5e1;font-size:0.76rem;color:#334155;font-weight:500;',
         },
-        `${Number(base).toLocaleString('vi-VN')} acc gốc`
+        `${Number(base).toLocaleString('vi-VN')} lượt vote`
       ),
       bonus > 0
         ? h(
@@ -94,7 +94,7 @@ export function renderTeamsTab(root) {
             {
               style: 'margin-top:2px;font-size:0.72rem;color:#94a3b8;',
             },
-            'Chưa có bonus bão'
+            'Không có bonus'
           )
     )
   }
@@ -194,8 +194,9 @@ export function renderTeamsTab(root) {
         'button',
         {
           type: 'button',
-          title: 'Xem lịch sử vote qua từng ngày của team này',
-          style: `background:${isHistoryOpen ? '#1e293b' : '#e2e8f0'};color:${isHistoryOpen ? '#fff' : '#334155'};border:none;border-radius:999px;padding:2px 7px;font-size:0.68rem;font-weight:600;cursor:pointer;line-height:1.3;`,
+          title: 'Xem lịch sử vote qua từng ngày',
+          'aria-label': 'Xem lịch sử vote qua từng ngày',
+          style: `background:${isHistoryOpen ? '#1e293b' : '#e2e8f0'};color:${isHistoryOpen ? '#fff' : '#334155'};border:none;border-radius:999px;padding:1px 7px;font-size:0.75rem;font-weight:700;cursor:pointer;line-height:1.3;`,
           onclick: (e) => {
             e.stopPropagation()
             if (expandedTeamHistory.has(t.id)) {
@@ -206,7 +207,7 @@ export function renderTeamsTab(root) {
             renderDashboard()
           },
         },
-        `📅 Ngày ${isHistoryOpen ? '▴' : '▾'}`
+        isHistoryOpen ? '▴' : '▾'
       )
 
       const delBtn = h(
@@ -272,8 +273,8 @@ export function renderTeamsTab(root) {
                   ...teamDays.map((d) => {
                     const bonusText =
                       Number(d.bonus_votes) > 0
-                        ? ` (${Number(d.base_votes).toLocaleString('vi-VN')} acc + ${Number(d.bonus_votes).toLocaleString('vi-VN')} bonus)`
-                        : ` (${Number(d.base_votes).toLocaleString('vi-VN')} acc)`
+                        ? ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote + ${Number(d.bonus_votes).toLocaleString('vi-VN')} bonus)`
+                        : ` (${Number(d.base_votes).toLocaleString('vi-VN')} lượt vote)`
                     return h(
                       'div',
                       {
@@ -319,7 +320,7 @@ export function renderTeamsTab(root) {
           style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
         },
           buildMetricBox('Hôm nay', todayRow, stFallback.done_today, null),
-          buildMetricBox('Tổng cộng dồn', allRow, stFallback.done_total, historyToggleBtn)
+          buildMetricBox('Tổng cộng', allRow, stFallback.done_total, historyToggleBtn)
         ),
         dailyPanel
       )
@@ -399,127 +400,4 @@ export function renderTeamsTab(root) {
       class: 'input',
       type: 'search',
       placeholder: 'Tìm tên, mã code hoặc Zalo…',
-      value: searchQuery,
-      oninput: (e) => {
-        searchQuery = e.target.value
-        renderAssignmentTable()
-      },
-    })
-
-    const tbody = h('tbody')
-    for (const u of filteredUsers) {
-      const teamSelect = h(
-        'select',
-        { class: 'input', 'aria-label': `Team của ${u.name}` },
-        h('option', { value: '' }, '— Chưa phân team —'),
-        ...cachedTeams.map((t) => h('option', { value: t.id }, t.name))
-      )
-      teamSelect.value = u.team_id || ''
-
-      const roleSelect = h(
-        'select',
-        { class: 'input', 'aria-label': `Vai trò của ${u.name}` },
-        h('option', { value: 'member' }, 'Member'),
-        h('option', { value: 'leader' }, 'Leader')
-      )
-      roleSelect.value = u.role
-
-      const saveBtn = h(
-        'button',
-        {
-          class: 'btn',
-          onclick: async () => {
-            if (roleSelect.value === 'leader' && !teamSelect.value) {
-              return say('Leader bắt buộc phải thuộc một team.', true)
-            }
-            saveBtn.disabled = true
-            try {
-              await setMembership(u.id, teamSelect.value || null, roleSelect.value)
-              say(`Đã cập nhật ${u.name} → ${roleSelect.value === 'leader' ? 'Leader' : 'Member'}.`)
-              await load()
-            } catch (err) {
-              say(err.message, true)
-            } finally {
-              saveBtn.disabled = false
-            }
-          },
-        },
-        'Lưu'
-      )
-
-      tbody.append(
-        h(
-          'tr',
-          {},
-          h('td', {}, h('strong', {}, u.name), u.code ? h('div', { style: 'font-size:0.78rem;color:#64748b;' }, u.code) : ''),
-          h('td', {}, teamSelect),
-          h('td', {}, roleSelect),
-          h('td', {}, saveBtn)
-        )
-      )
-    }
-
-    assignMount.replaceChildren(
-      h('div', { class: 'team-dash-card' },
-        h('div', { class: 'team-dash-header' },
-          h('h3', {}, `Phân bổ nhân sự (${filteredUsers.length} hiển thị)`),
-          searchInput
-        ),
-        filterPills,
-        h(
-          'div',
-          { class: 'table-wrap' },
-          h(
-            'table',
-            { class: 'table' },
-            h(
-              'thead',
-              {},
-              h('tr', {}, ...['Nhân sự', 'Team', 'Vai trò', 'Thao tác'].map((t) => h('th', {}, t)))
-            ),
-            tbody
-          )
-        )
-      )
-    )
-  }
-
-  async function load() {
-    const version = ++loadVersion
-    cachedVoteReport = null
-    voteReportState = 'loading'
-    try {
-      const [teams, users, stats] = await Promise.all([
-        listTeams(),
-        directory(),
-        dashboardStats(null),
-      ])
-      if (!alive || version !== loadVersion) return
-      cachedTeams = teams
-      cachedUsers = users
-      cachedStats = stats
-      renderDashboard()
-      renderAssignmentTable()
-      say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
-      try {
-        const [report, history] = await Promise.all([
-          voteReport(),
-          teamDailyHistory().catch(() => []),
-        ])
-        if (!alive || version !== loadVersion) return
-        cachedVoteReport = report
-        cachedTeamHistory = Array.isArray(history) ? history : []
-        voteReportState = 'ready'
-      } catch {
-        if (!alive || version !== loadVersion) return
-        voteReportState = 'error'
-      }
-      renderDashboard()
-    } catch (err) {
-      say(err.message, true)
-    }
-  }
-
-  load()
-  return () => { alive = false }
-}
+      value: search
