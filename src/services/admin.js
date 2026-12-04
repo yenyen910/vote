@@ -1,55 +1,41 @@
+// Đảm bảo import rpcAuthed từ ./api.js
 import { rpcAuthed } from './api.js'
 
-const CHUNK = 200
-const chunks = (rows) => Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, i) => rows.slice(i * CHUNK, (i + 1) * CHUNK))
+// 1. Lấy danh sách Team & Subgroup
+export const listTeamsWithSubgroups = () =>
+  rpcAuthed('admin_list_teams_with_subgroups')
 
-// ----- Thành viên -----
-export const listUsers = () => rpcAuthed('admin_list_users')
-export const deleteUser = (id) => rpcAuthed('admin_delete_user', { p_user_id: id })
-export const updateUser = (id, payload) =>
-  rpcAuthed('admin_update_user', {
-    p_user_id: id,
-    p_name: payload.name,
-    p_user_code: payload.code ?? null,
-    p_email: payload.email ?? null,
-    p_zalo: payload.zalo ?? null,
-    p_thread: payload.thread ?? null,
-    p_role: payload.role ?? null,
-    p_team_id: payload.team_id || null,
-    p_is_active: payload.is_active ?? true,
+// 2. Lấy danh sách User
+export const listUsers = () =>
+  rpcAuthed('admin_list_users')
+
+// 3. Lấy báo cáo tiến độ KPI Subgroup
+export const getSubgroupProgressReport = (kpiDate) =>
+  rpcAuthed('get_subgroup_progress_report', kpiDate ? { p_kpi_date: kpiDate } : {})
+
+// 4. Quản lý Subgroup (Tạo / Đổi tên / Xóa)
+export const manageSubgroup = (params) =>
+  rpcAuthed('manage_subgroup', params)
+
+// 5. Phân công thành viên vào Subgroup & gán quyền Reviewer
+export const assignMemberSubgroup = (params) =>
+  rpcAuthed('assign_member_subgroup', params)
+
+// 6. Giao KPI ngày cho Subgroup
+export const setSubgroupDailyKpi = (subgroupId, targetVotes, kpiDate) =>
+  rpcAuthed('set_subgroup_daily_kpi', {
+    p_subgroup_id: subgroupId,
+    p_target_votes: targetVotes,
+    ...(kpiDate ? { p_kpi_date: kpiDate } : {})
   })
 
-// -> { created: [{id, code, name, email, zalo}], errors: [{name, error}] }
-export async function importUsers(rows) {
-  const out = { created: [], errors: [] }
-  for (const part of chunks(rows)) {
-    const res = await rpcAuthed('admin_import_users', { p_rows: part })
-    out.created.push(...res.created)
-    out.errors.push(...res.errors)
-  }
-  return out
-}
+// 7. Hàng đợi rà soát vote & Tick Check
+export const getSubgroupReviewQueue = (status = 'all') =>
+  rpcAuthed('get_subgroup_review_queue', { p_status: status })
 
-// ----- Team -----
-export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
-
-// ----- Account (fb / gmail) -----
-export const listAccounts = (dateStr) =>
-  rpcAuthed('admin_list_accounts', dateStr ? { p_date: dateStr } : {})
-export const updateAccount = (id, row) => rpcAuthed('admin_update_account', { p_id: id, p_row: row })
-export const deleteAccount = (id) => rpcAuthed('admin_delete_account', { p_id: id })
-
-// -> { created: số dòng, errors: [{ identifier, error }] }
-export async function importAccounts(rows) {
-  const out = { created: 0, errors: [] }
-  for (const part of chunks(rows)) {
-    const res = await rpcAuthed('admin_import_accounts', { p_rows: part })
-    out.created += res.created
-    out.errors.push(...res.errors)
-  }
-  return out
-}
-
-// ----- Cài đặt -----
-export const getSettings = () => rpcAuthed('admin_get_settings')
-export const setSetting = (key, value) => rpcAuthed('admin_set_setting', { p_key: key, p_value: value })
+export const reviewVoteAssignment = (assignmentId, status, note = null) =>
+  rpcAuthed('review_vote_assignment', {
+    p_assignment_id: assignmentId,
+    p_status: status,
+    p_note: note
+  })
