@@ -9,6 +9,8 @@ import { mountStormBanner } from '../components/stormBanner.js'
 import { toast } from '../components/toast.js'
 import { TEAM_UI } from '../config/constants.js'
 import { renderTeamsTab } from '../components/admin/teamsTab.js'
+import { renderSubgroupsTab } from '../components/subgroupsTab.js'
+import { renderReviewTab } from '../components/reviewTab.js'
 
 // Wrapper cho tab "Việc của tôi" của Admin có kèm Banner Bão Vote
 function renderAdminWorkTab(container, user) {
@@ -38,7 +40,7 @@ function renderStormTab(container, user) {
   })
 }
 
-// Admin = mọi thứ của member + Kho tài khoản + Bão Vote. Thành viên và Cài đặt nằm trong menu bấm vào tài khoản.
+// Admin = mọi thứ của member + Kho tài khoản + Quản lý Team/Subgroup/KPI + Rà soát vote + Bão Vote.
 export function renderAdmin(root, user, onLogout) {
   const { main } = renderShell(root, user, onLogout, [
     { label: 'Thành viên', onClick: () => tabs.open('members') },
@@ -47,7 +49,11 @@ export function renderAdmin(root, user, onLogout) {
   const tabs = mountTabs(main, [
     { id: 'work', label: 'Việc của tôi', render: renderAdminWorkTab },
     { id: 'accounts', label: 'Kho tài khoản', render: renderAccountsTab },
-    ...(TEAM_UI ? [{ id: 'teams', label: 'Quản lý Team', render: renderTeamsTab }] : []),
+    ...(TEAM_UI ? [
+      { id: 'teams', label: 'Quản lý Team', render: renderTeamsTab },
+      { id: 'subgroups', label: 'Nhóm nhỏ & KPI', render: renderSubgroupsTab },
+      { id: 'review', label: '✓ Rà soát vote', render: renderReviewTab },
+    ] : []),
     { id: 'storm', label: '⚡ Bão Vote', render: renderStormTab },
     { id: 'members', label: 'Thành viên', render: renderMembersTab, hidden: true },
     { id: 'settings', label: 'Cài đặt', render: renderSettingsTab, hidden: true },
