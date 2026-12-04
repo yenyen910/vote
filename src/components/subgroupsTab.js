@@ -1,5 +1,5 @@
 import { h } from '../utils/dom.js'
-import { rpc } from '../services/api.js'
+import { rpcAuthed } from '../services/api.js'
 import { toast } from './toast.js'
 
 export function renderSubgroupsTab(container, user) {
@@ -66,8 +66,7 @@ export function renderSubgroupsTab(container, user) {
             onclick: async () => {
               saveKpiBtn.disabled = true
               try {
-                await rpc('set_subgroup_daily_kpi', {
-                  p_code: user.code,
+                await rpcAuthed('set_subgroup_daily_kpi', {
                   p_subgroup_id: r.subgroup_id,
                   p_target_votes: Number(kpiInput.value || 0),
                   p_kpi_date: selectedDate,
@@ -132,8 +131,7 @@ export function renderSubgroupsTab(container, user) {
         if (!teamId || !name) return toast('Chọn Team và nhập tên nhóm nhỏ.', 'err')
         createBtn.disabled = true
         try {
-          await rpc('manage_subgroup', {
-            p_code: user.code,
+          await rpcAuthed('manage_subgroup', {
             p_action: 'create',
             p_team_id: teamId,
             p_name: name,
@@ -164,7 +162,7 @@ export function renderSubgroupsTab(container, user) {
               onclick: async () => {
                 if (!window.confirm(`Xóa nhóm "${sg.name}"? Thành viên trong nhóm sẽ chuyển về trạng thái chưa phân nhóm nhỏ.`)) return
                 try {
-                  await rpc('manage_subgroup', { p_code: user.code, p_action: 'delete', p_subgroup_id: sg.id })
+                  await rpcAuthed('manage_subgroup', { p_action: 'delete', p_subgroup_id: sg.id })
                   toast(`Đã xóa nhóm "${sg.name}"`, 'ok')
                   await load()
                 } catch (err) {
@@ -214,8 +212,7 @@ export function renderSubgroupsTab(container, user) {
         onclick: async () => {
           saveBtn.disabled = true
           try {
-            await rpc('assign_member_subgroup', {
-              p_code: user.code,
+            await rpcAuthed('assign_member_subgroup', {
               p_user_id: m.id,
               p_subgroup_id: subSelect.value || null,
               p_is_reviewer: revCheckbox.checked,
@@ -257,9 +254,9 @@ export function renderSubgroupsTab(container, user) {
   async function load() {
     try {
       const [teamList, userList, kpiRows] = await Promise.all([
-        rpc('admin_list_teams_with_subgroups', { p_code: user.code }),
-        rpc('admin_list_users', { p_code: user.code }),
-        rpc('get_subgroup_progress_report', { p_code: user.code, p_kpi_date: selectedDate }),
+        rpcAuthed('admin_list_teams_with_subgroups'),
+        rpcAuthed('admin_list_users'),
+        rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
       ])
       if (!alive) return
       teams = teamList || []
