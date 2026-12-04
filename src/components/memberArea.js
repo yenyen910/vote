@@ -173,7 +173,7 @@ export function renderMemberArea(container, user) {
   remountAccounts()
   syncFromServer()
 
-  const stops = [mountLeaderboardMini(mini), mountLeaderboardMain(main)]
+ const stops = [mountLeaderboardMini(mini, user), mountLeaderboardMain(main, user)]
   return () => {
     alive = false
     window.removeEventListener(EVENTS.DONE, onDone)
