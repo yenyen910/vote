@@ -36,20 +36,6 @@ function formatTimeVN(iso) {
   }).format(new Date(iso))
 }
 
-function formatDateTimeVN(iso) {
-  if (!iso) return ''
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(iso))
-}
-
 function maxStormMultiplier(a) {
   const recs = a.records || []
   const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
@@ -100,17 +86,13 @@ export function renderAccountsTab(el) {
       'Loại tài khoản',
       'Tài khoản (Identifier)',
       'Trạng thái hiện tại',
-      'Chu kỳ cooldown (giờ)',
-      'Thời điểm mở lại (nếu cooldown)',
       'Người đang giữ acc',
       'Tổng lượt Done trong ngày',
-      'Tổng vote quy đổi trong ngày',
       'Lần thứ',
       'Member thực hiện',
       'Giờ bấm Done',
-      'Thời gian Done đầy đủ',
       'Hệ số Bão',
-      'Vote quy đổi lượt này',
+      'Số bonus khung bão',
       'Khung giờ Bão',
     ]
 
@@ -126,13 +108,11 @@ export function renderAccountsTab(el) {
     for (const a of targetList) {
       const recs = a.records || []
       const doneCount = recs.length
-      const totalVotePoints = recs.reduce((sum, r) => sum + (Number(r.storm_multiplier) || 1), 0)
       const typeName = TYPES[a.type] || a.type || ''
       const curState =
         a.state === 'off'
           ? (ACCOUNT_STATUS[a.status] || stateLabelMap.off)
           : (stateLabelMap[a.state] || a.state || '')
-      const availTime = a.state === 'cooldown' && a.available_at ? formatDateTimeVN(a.available_at) : ''
       const holder = a.state === 'assigned' ? (a.assigned_to || '') : ''
 
       if (!recs.length) {
@@ -142,13 +122,9 @@ export function renderAccountsTab(el) {
             typeName,
             a.identifier || '',
             curState,
-            a.cooldown_hours ?? defaultHours,
-            availTime,
             holder,
             0,
             0,
-            0,
-            '',
             '',
             '',
             '',
@@ -161,23 +137,20 @@ export function renderAccountsTab(el) {
       } else {
         recs.forEach((rec, idx) => {
           const mult = Number(rec.storm_multiplier) || 1
+          const bonus = mult > 1 ? mult - 1 : 0
           csvLines.push(
             [
               fullDateLabel(f.date),
               typeName,
               a.identifier || '',
               curState,
-              a.cooldown_hours ?? defaultHours,
-              availTime,
               holder,
               doneCount,
-              totalVotePoints,
               idx + 1,
               rec.member_name || '',
               formatTimeVN(rec.completed_at),
-              formatDateTimeVN(rec.completed_at),
               `x${mult}`,
-              mult,
+              bonus,
               mult > 1 ? (rec.storm_window || 'Giờ Bão') : 'Giờ thường',
             ]
               .map(csvCell)
