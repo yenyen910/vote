@@ -1,7 +1,7 @@
 import { h } from '../../utils/dom.js'
 import { listTeams, createTeam, deleteTeam, directory, dashboardStats, setMembership, voteReport } from '../../services/teams.js'
 import { confirmDialog } from '../dialog.js'
-import { voteKpi } from './voteReport.js'
+import { voteKpi, summarizeVoteRows } from './voteReport.js'
 
 export function renderTeamsTab(root) {
   let alive = true
@@ -26,6 +26,14 @@ export function renderTeamsTab(root) {
     message.className = error ? 'notice notice-err' : 'notice'
   }
 
+  function formatTeamDone(row, fallbackBase) {
+    if (!row) return `${fallbackBase}`
+    if (row.final != null && row.bonus != null) {
+      return row.bonus > 0 ? `${row.final} (${row.base} gốc + ${row.bonus} thêm)` : `${row.final}`
+    }
+    return `${row.base} gốc`
+  }
+
   function renderDashboard() {
     const breakdown = cachedStats?.teams_breakdown || []
     const statsMap = Object.fromEntries(breakdown.map((b) => [b.team_id, b]))
@@ -34,6 +42,24 @@ export function renderTeamsTab(root) {
     const unassignedCount = cachedUsers.filter((u) => !u.team_id).length
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
+
+    // Chuẩn hóa dữ liệu từng team từ voteReport (tách rõ base, bonus, final)
+    let todaySummaryMap = {}
+    let allSummaryMap = {}
+    if (cachedVoteReport?.today?.rows && cachedVoteReport?.all?.rows) {
+      try {
+        const todayNorm = summarizeVoteRows(cachedVoteReport.today.rows).rows
+        const allNorm = summarizeVoteRows(cachedVoteReport.all.rows).rows
+        cachedVoteReport.today.rows.forEach((raw, idx) => {
+          todaySummaryMap[raw.team_id || raw.team_name] = todayNorm[idx]
+        })
+        cachedVoteReport.all.rows.forEach((raw, idx) => {
+          allSummaryMap[raw.team_id || raw.team_name] = allNorm[idx]
+        })
+      } catch {
+        // Bỏ qua nếu dữ liệu chưa sẵn sàng, fallback về statsMap
+      }
+    }
 
     // Form tạo team mới
     const nameInput = h('input', {
@@ -84,16 +110,24 @@ export function renderTeamsTab(root) {
       voteKpi('Tổng Done (Toàn hệ thống)', doneTotal, cachedVoteReport, 'all', voteReportState)
     )
 
-    // Lưới thẻ từng Team (bấm vào thẻ để lọc, bấm nút Xóa để xóa team)
+    // Lưới thẻ từng Team
     const teamCards = cachedTeams.map((t) => {
       const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
       const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
       const totalInTeam = leaders.length + memberCount
-      const todayRow = cachedVoteReport?.today?.rows?.find((r) => r.team_id === t.id)
-      const allRow = cachedVoteReport?.all?.rows?.find((r) => r.team_id === t.id)
-      const st = todayRow && allRow
-        ? { done_today: todayRow.raw_count, done_total: allRow.raw_count }
-        : statsMap[t.id] || { done_today: 0, done_total: 0 }
+
+      const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
+      const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
+      const allRow = allSummaryMap[t.id] || allSummaryMap[t.name]
+
+      // Count gốc chỉ đếm số lượt thực tế (không cộng thêm hệ số)
+      const countBaseToday = todayRow ? todayRow.base : stFallback.done_today
+      const countBaseTotal = allRow ? allRow.base : stFallback.done_total
+
+      // Done hôm nay và Done tổng = vote gốc + lượt cộng thêm
+      const doneTodayText = formatTeamDone(todayRow, stFallback.done_today)
+      const doneTotalText = formatTeamDone(allRow, stFallback.done_total)
+
       const isSelected = selectedTeamFilter === t.id
 
       const delBtn = h(
@@ -104,7 +138,7 @@ export function renderTeamsTab(root) {
           style: 'padding: 2px 6px; font-size: 0.78rem;',
           title: `Xóa ${t.name}`,
           onclick: async (e) => {
-            e.stopPropagation() // Không kích hoạt lọc thẻ khi bấm Xóa
+            e.stopPropagation()
             const extraNote = totalInTeam > 0
               ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
               : ''
@@ -146,8 +180,14 @@ export function renderTeamsTab(root) {
         h('p', { style: 'margin: 4px 0; font-size: 0.85rem; color: #475569;' },
           `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
         ),
-        h('p', { style: 'margin: 4px 0 0; font-size: 0.85rem; font-weight: 600; color: #0f172a;' },
-          `Hôm nay: ${st.done_today} • Tổng Done: ${st.done_total}`
+        h('p', { style: 'margin: 4px 0 0; font-size: 0.83rem; color: #334155;' },
+          `Count gốc: Hôm nay ${countBaseToday} • Tổng ${countBaseTotal}`
+        ),
+        h('p', { style: 'margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: #0f172a;' },
+          `Done hôm nay: ${doneTodayText}`
+        ),
+        h('p', { style: 'margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: #0f172a;' },
+          `Done tổng: ${doneTotalText}`
         )
       )
     })
@@ -159,9 +199,8 @@ export function renderTeamsTab(root) {
           createForm
         ),
         kpiGrid,
-        h('p', { class: 'vote-report-meta' }, 'Thẻ team: lượt Done gốc, không nhân hệ số. Ô toàn hệ thống: vote sau quy đổi đã ghi nhận trong database.'),
-        voteReportState === 'ready' ? h('p', { class: 'vote-report-meta' }, 'Lưu ý: backend hiện có luồng Done chưa ghi hệ số. Báo cáo phản ánh dữ liệu đã lưu, chưa xác nhận đầy đủ vote thực tế.') : null,
-        voteReportState === 'error' ? h('p', { class: 'notice notice-err' }, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị; không dùng lượt gốc thay cho vote final.') : null,
+        h('p', { class: 'vote-report-meta' }, 'Count gốc: số lượt Done thực tế. Done hôm nay & Done tổng: vote gốc + lượt cộng thêm theo hệ số đã ghi nhận.'),
+        voteReportState === 'error' ? h('p', { class: 'notice notice-err' }, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.') : null,
         h('div', { class: 'team-overview-grid' }, ...teamCards)
       )
     )
@@ -181,7 +220,6 @@ export function renderTeamsTab(root) {
       return true
     })
 
-    // Thanh pill lọc nhanh theo Team
     const filterPills = h(
       'div',
       { class: 'team-filter-bar' },
