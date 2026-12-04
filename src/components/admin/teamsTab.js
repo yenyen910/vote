@@ -1,12 +1,21 @@
 import { h } from '../../utils/dom.js'
-import { listTeams, createTeam, deleteTeam, directory, dashboardStats, setMembership, voteReport, teamDailyHistory } from '../../services/teams.js'
+import {
+  listTeams,
+  createTeam,
+  deleteTeam,
+  directory,
+  dashboardStats,
+  setMembership,
+  voteReport,
+  teamDailyHistory,
+} from '../../services/teams.js'
 import { confirmDialog } from '../dialog.js'
 import { voteKpi, summarizeVoteRows } from './voteReport.js'
 
 export function renderTeamsTab(root) {
   let alive = true
   let selectedTeamFilter = 'ALL'
-  let expandedTeamHistory = new Set()
+  const expandedTeamHistory = new Set()
   let searchQuery = ''
   let cachedTeams = []
   let cachedUsers = []
@@ -108,8 +117,8 @@ export function renderTeamsTab(root) {
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
 
-    let todaySummaryMap = {}
-    let allSummaryMap = {}
+    const todaySummaryMap = {}
+    const allSummaryMap = {}
     if (cachedVoteReport?.today?.rows && cachedVoteReport?.all?.rows) {
       try {
         const todayNorm = summarizeVoteRows(cachedVoteReport.today.rows).rows
@@ -169,7 +178,9 @@ export function renderTeamsTab(root) {
         ['Tổng nhân sự (Leader + Member)', totalMembers],
         ['Chưa phân team', unassignedCount],
       ].map(([label, val]) =>
-        h('div', { class: 'team-kpi-box' },
+        h(
+          'div',
+          { class: 'team-kpi-box' },
           h('div', { class: 'team-kpi-label' }, label),
           h('div', { class: 'team-kpi-value' }, String(val))
         )
@@ -219,9 +230,10 @@ export function renderTeamsTab(root) {
           title: `Xóa ${t.name}`,
           onclick: async (e) => {
             e.stopPropagation()
-            const extraNote = totalInTeam > 0
-              ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
-              : ''
+            const extraNote =
+              totalInTeam > 0
+                ? ` Toàn bộ ${totalInTeam} thành viên trong team sẽ chuyển về "Chưa phân team" (Leader về Member).`
+                : ''
             if (!(await confirmDialog(`Xóa "${t.name}"?${extraNote}`, 'Xóa team'))) return
 
             delBtn.disabled = true
@@ -269,7 +281,10 @@ export function renderTeamsTab(root) {
             teamDays.length
               ? h(
                   'div',
-                  { style: 'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;' },
+                  {
+                    style:
+                      'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;',
+                  },
                   ...teamDays.map((d) => {
                     const bonusText =
                       Number(d.bonus_votes) > 0
@@ -291,7 +306,11 @@ export function renderTeamsTab(root) {
                     )
                   })
                 )
-              : h('div', { style: 'color:#94a3b8;font-style:italic;' }, 'Chưa có dữ liệu vote theo ngày.')
+              : h(
+                  'div',
+                  { style: 'color:#94a3b8;font-style:italic;' },
+                  'Chưa có dữ liệu vote theo ngày.'
+                )
           )
         : null
 
@@ -299,26 +318,41 @@ export function renderTeamsTab(root) {
         'section',
         {
           class: 'team-mini-card',
-          style: `display:flex;flex-direction:column;gap:8px;${isSelected ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;' : ''}`,
+          style: `display:flex;flex-direction:column;gap:8px;${
+            isSelected
+              ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;'
+              : ''
+          }`,
           onclick: () => {
             selectedTeamFilter = isSelected ? 'ALL' : t.id
             renderDashboard()
             renderAssignmentTable()
           },
         },
-        h('div', { class: 'team-mini-top' },
+        h(
+          'div',
+          { class: 'team-mini-top' },
           h('span', { class: 'team-mini-name' }, t.name),
-          h('div', { style: 'display:flex;align-items:center;gap:6px;' },
+          h(
+            'div',
+            { style: 'display:flex;align-items:center;gap:6px;' },
             h('span', { class: 'team-mini-count' }, `${totalInTeam} người`),
             delBtn
           )
         ),
-        h('div', { style: 'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' },
+        h(
+          'div',
+          {
+            style:
+              'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+          },
           `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
         ),
-        h('div', {
-          style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
-        },
+        h(
+          'div',
+          {
+            style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
+          },
           buildMetricBox('Hôm nay', todayRow, stFallback.done_today, null),
           buildMetricBox('Tổng cộng', allRow, stFallback.done_total, historyToggleBtn)
         ),
@@ -327,13 +361,23 @@ export function renderTeamsTab(root) {
     })
 
     dashboardMount.replaceChildren(
-      h('div', { class: 'team-dash-card' },
-        h('div', { class: 'team-dash-header' },
+      h(
+        'div',
+        { class: 'team-dash-card' },
+        h(
+          'div',
+          { class: 'team-dash-header' },
           h('h3', {}, 'Dashboard Tổng Quan Các Team (Bấm vào thẻ team để lọc)'),
           createForm
         ),
         kpiGrid,
-        voteReportState === 'error' ? h('p', { class: 'notice notice-err' }, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.') : null,
+        voteReportState === 'error'
+          ? h(
+              'p',
+              { class: 'notice notice-err' },
+              'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.'
+            )
+          : null,
         h('div', { class: 'team-overview-grid' }, ...teamCards)
       )
     )
@@ -343,7 +387,11 @@ export function renderTeamsTab(root) {
     const q = searchQuery.trim().toLowerCase()
     const filteredUsers = cachedUsers.filter((u) => {
       if (selectedTeamFilter === 'UNASSIGNED' && u.team_id) return false
-      if (selectedTeamFilter !== 'ALL' && selectedTeamFilter !== 'UNASSIGNED' && u.team_id !== selectedTeamFilter) {
+      if (
+        selectedTeamFilter !== 'ALL' &&
+        selectedTeamFilter !== 'UNASSIGNED' &&
+        u.team_id !== selectedTeamFilter
+      ) {
         return false
       }
       if (q) {
@@ -400,4 +448,138 @@ export function renderTeamsTab(root) {
       class: 'input',
       type: 'search',
       placeholder: 'Tìm tên, mã code hoặc Zalo…',
-      value: search
+      value: searchQuery,
+      oninput: (e) => {
+        searchQuery = e.target.value
+        renderAssignmentTable()
+      },
+    })
+
+    const tbody = h('tbody')
+    for (const u of filteredUsers) {
+      const teamSelect = h(
+        'select',
+        { class: 'input', 'aria-label': `Team của ${u.name}` },
+        h('option', { value: '' }, '— Chưa phân team —'),
+        ...cachedTeams.map((t) => h('option', { value: t.id }, t.name))
+      )
+      teamSelect.value = u.team_id || ''
+
+      const roleSelect = h(
+        'select',
+        { class: 'input', 'aria-label': `Vai trò của ${u.name}` },
+        h('option', { value: 'member' }, 'Member'),
+        h('option', { value: 'leader' }, 'Leader')
+      )
+      roleSelect.value = u.role
+
+      const saveBtn = h(
+        'button',
+        {
+          class: 'btn',
+          onclick: async () => {
+            if (roleSelect.value === 'leader' && !teamSelect.value) {
+              return say('Leader bắt buộc phải thuộc một team.', true)
+            }
+            saveBtn.disabled = true
+            try {
+              await setMembership(u.id, teamSelect.value || null, roleSelect.value)
+              say(`Đã cập nhật ${u.name} → ${roleSelect.value === 'leader' ? 'Leader' : 'Member'}.`)
+              await load()
+            } catch (err) {
+              say(err.message, true)
+            } finally {
+              saveBtn.disabled = false
+            }
+          },
+        },
+        'Lưu'
+      )
+
+      tbody.append(
+        h(
+          'tr',
+          {},
+          h(
+            'td',
+            {},
+            h('strong', {}, u.name),
+            u.code ? h('div', { style: 'font-size:0.78rem;color:#64748b;' }, u.code) : ''
+          ),
+          h('td', {}, teamSelect),
+          h('td', {}, roleSelect),
+          h('td', {}, saveBtn)
+        )
+      )
+    }
+
+    assignMount.replaceChildren(
+      h(
+        'div',
+        { class: 'team-dash-card' },
+        h(
+          'div',
+          { class: 'team-dash-header' },
+          h('h3', {}, `Phân bổ nhân sự (${filteredUsers.length} hiển thị)`),
+          searchInput
+        ),
+        filterPills,
+        h(
+          'div',
+          { class: 'table-wrap' },
+          h(
+            'table',
+            { class: 'table' },
+            h(
+              'thead',
+              {},
+              h('tr', {}, ...['Nhân sự', 'Team', 'Vai trò', 'Thao tác'].map((t) => h('th', {}, t)))
+            ),
+            tbody
+          )
+        )
+      )
+    )
+  }
+
+  async function load() {
+    const version = ++loadVersion
+    cachedVoteReport = null
+    voteReportState = 'loading'
+    try {
+      const [teams, users, stats] = await Promise.all([
+        listTeams(),
+        directory(),
+        dashboardStats(null),
+      ])
+      if (!alive || version !== loadVersion) return
+      cachedTeams = teams
+      cachedUsers = users
+      cachedStats = stats
+      renderDashboard()
+      renderAssignmentTable()
+      say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
+      try {
+        const [report, history] = await Promise.all([
+          voteReport(),
+          teamDailyHistory().catch(() => []),
+        ])
+        if (!alive || version !== loadVersion) return
+        cachedVoteReport = report
+        cachedTeamHistory = Array.isArray(history) ? history : []
+        voteReportState = 'ready'
+      } catch {
+        if (!alive || version !== loadVersion) return
+        voteReportState = 'error'
+      }
+      renderDashboard()
+    } catch (err) {
+      say(err.message, true)
+    }
+  }
+
+  load()
+  return () => {
+    alive = false
+  }
+}
