@@ -1,7 +1,7 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { toast } from './toast.js'
-import { parseMembersCsv } from '../utils/memberCsv.js'
+import { openDialog } from './dialog.js'
 
 export function renderSubgroupsTab(container, user) {
   let alive = true
@@ -10,8 +10,12 @@ export function renderSubgroupsTab(container, user) {
   let members = []
   let report = []
   let selectedDate = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+  let selectedTeamFilter = 'ALL'
 
   const statusLine = h('p', { class: 'notice', role: 'status' }, 'Đang tải dữ liệu nhóm nhỏ & KPI…')
+  const filterTabsBar = h('div', {
+    style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 14px;',
+  })
   const kpiSection = h('div')
   const subManageSection = h('div')
   const assignSection = h('div')
@@ -20,51 +24,36 @@ export function renderSubgroupsTab(container, user) {
     class: 'input',
     type: 'date',
     value: selectedDate,
-    style: 'max-width:170px;',
+    style: 'max-width:165px;',
     onchange: (e) => {
       selectedDate = e.target.value
       load()
     },
   })
 
-  const csvInput = h('input', {
-    type: 'file',
-    accept: '.csv,text/csv',
-    style: 'display:none;',
-    onchange: async (e) => {
-      const file = e.target.files?.[0]
-      e.target.value = ''
-      if (!file) return
-      importCsvBtn.disabled = true
-      try {
-        const text = await file.text()
-        const parsedRows = parseMembersCsv(text, 'subgroup')
-        const res = await rpcAuthed('subgroup_import_members_csv', { p_rows: parsedRows })
-        const errNote = res.errors?.length ? ` | Lỗi ${res.errors.length} dòng: ${res.errors[0]}` : ''
-        toast(
-          `Import nhóm xong: thêm mới ${res.inserted}, cập nhật ${res.updated}.${errNote}`,
-          res.errors?.length ? 'err' : 'ok'
-        )
-        await load()
-      } catch (err) {
-        toast(err.message, 'err')
-      } finally {
-        importCsvBtn.disabled = false
-      }
-    },
-  })
-
-  const importCsvBtn = h(
+  const openCreateModalBtn = h(
     'button',
     {
       type: 'button',
       class: 'btn btn-primary',
       style: 'white-space:nowrap;',
-      title: 'Import CSV thành viên (cột: name, sđt, zalo, email, nhóm)',
-      onclick: () => csvInput.click(),
+      onclick: () => openCreateSubgroupModal(),
     },
-    'Import CSV'
+    '+ Tạo nhóm nhỏ'
   )
+
+  const openBulkKpiBtn = isAdmin
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          style: 'white-space:nowrap;',
+          onclick: () => openBulkKpiModal(),
+        },
+        'Giao KPI hàng loạt'
+      )
+    : null
 
   const root = h(
     'div',
@@ -79,7 +68,7 @@ export function renderSubgroupsTab(container, user) {
         'h3',
         { style: 'margin:0;' },
         isAdmin
-          ? 'Quản lý Nhóm nhỏ (Subgroup) & Giao KPI ngày'
+          ? 'Quản lý Nhóm nhỏ & Giao KPI ngày'
           : `Nhóm nhỏ & Tiến độ KPI — ${user.team_name || 'Team'}`
       ),
       h(
@@ -87,11 +76,12 @@ export function renderSubgroupsTab(container, user) {
         { style: 'display:flex; gap:8px; align-items:center; flex-wrap:wrap;' },
         h('label', { style: 'font-size:13px; font-weight:600; white-space:nowrap;' }, 'Ngày KPI:'),
         dateInput,
-        csvInput,
-        importCsvBtn,
+        openCreateModalBtn,
+        openBulkKpiBtn,
         h('button', { class: 'btn', style: 'white-space:nowrap;', onclick: () => load() }, 'Làm mới')
       )
     ),
+    filterTabsBar,
     statusLine,
     kpiSection,
     subManageSection,
@@ -99,63 +89,403 @@ export function renderSubgroupsTab(container, user) {
   )
   container.append(root)
 
-  function renderKpiReport() {
+  function getTeamIdByName(teamName) {
+    const found = teams.find((t) => t.name === teamName)
+    return found ? found.id : null
+  }
+
+  function renderFilterTabs() {
+    if (!teams.length) {
+      filterTabsBar.replaceChildren()
+      return
+    }
+
+    if (selectedTeamFilter !== 'ALL' && !teams.some((t) => t.id === selectedTeamFilter)) {
+      selectedTeamFilter = 'ALL'
+    }
+
+    const totalSubgroups = report.length
+    const pillStyle = (active) =>
+      active
+        ? 'padding:6px 14px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid #1e293b;background:#1e293b;color:#ffffff;cursor:pointer;'
+        : 'padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;cursor:pointer;'
+
+    const buttons = [
+      h(
+        'button',
+        {
+          type: 'button',
+          style: pillStyle(selectedTeamFilter === 'ALL'),
+          onclick: () => {
+            selectedTeamFilter = 'ALL'
+            rerenderFilteredViews()
+          },
+        },
+        `Tất cả (${totalSubgroups})`
+      ),
+      ...teams.map((t) => {
+        const countInTeam = report.filter((r) => r.team_name === t.name).length
+        return h(
+          'button',
+          {
+            type: 'button',
+            style: pillStyle(selectedTeamFilter === t.id),
+            onclick: () => {
+              selectedTeamFilter = t.id
+              rerenderFilteredViews()
+            },
+          },
+          `${t.name} (${countInTeam})`
+        )
+      }),
+    ]
+
+    filterTabsBar.replaceChildren(...buttons)
+  }
+
+  function openCreateSubgroupModal() {
+    if (!teams.length) {
+      toast('Chưa có dữ liệu Team để tạo nhóm nhỏ.', 'err')
+      return
+    }
+
+    const defaultTeamId =
+      selectedTeamFilter !== 'ALL' ? selectedTeamFilter : teams[0]?.id || ''
+
+    const teamSelect = h(
+      'select',
+      { class: 'input' },
+      ...teams.map((t) =>
+        h(
+          'option',
+          { value: t.id, selected: t.id === defaultTeamId },
+          `${t.name} (${t.subgroup_count}/10 nhóm)`
+        )
+      )
+    )
+
+    const nameInput = h('input', {
+      class: 'input',
+      placeholder: 'Nhập tên nhóm nhỏ...',
+    })
+
+    const saveBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-primary',
+        onclick: async () => {
+          const teamId = isAdmin ? teamSelect.value : teams[0]?.id
+          const name = nameInput.value.trim()
+          if (!teamId || !name) return toast('Vui lòng chọn Team và nhập tên nhóm nhỏ.', 'err')
+          saveBtn.disabled = true
+          try {
+            await rpcAuthed('manage_subgroup', {
+              p_action: 'create',
+              p_team_id: teamId,
+              p_name: name,
+            })
+            d.close()
+            toast(`Đã tạo nhóm nhỏ "${name}"`, 'ok')
+            await load()
+          } catch (err) {
+            toast(err.message, 'err')
+            saveBtn.disabled = false
+          }
+        },
+      },
+      'Tạo nhóm nhỏ'
+    )
+
+    const d = openDialog(
+      'Tạo nhóm nhỏ mới',
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:12px;' },
+        isAdmin
+          ? h(
+              'div',
+              {},
+              h('label', { style: 'display:block;font-size:13px;font-weight:600;margin-bottom:4px;' }, 'Thuộc Team lớn'),
+              teamSelect
+            )
+          : null,
+        h(
+          'div',
+          {},
+          h('label', { style: 'display:block;font-size:13px;font-weight:600;margin-bottom:4px;' }, 'Tên nhóm nhỏ'),
+          nameInput
+        )
+      ),
+      [saveBtn]
+    )
+    setTimeout(() => nameInput.focus(), 30)
+  }
+
+  function openBulkKpiModal() {
     if (!report.length) {
-      kpiSection.replaceChildren(h('p', { class: 'notice' }, 'Chưa có nhóm nhỏ nào. Hãy tạo nhóm nhỏ bên dưới.'))
+      toast('Chưa có nhóm nhỏ nào để giao KPI.', 'err')
+      return
+    }
+
+    const scopedList =
+      selectedTeamFilter === 'ALL'
+        ? report
+        : report.filter((r) => getTeamIdByName(r.team_name) === selectedTeamFilter)
+
+    const kpiInput = h('input', {
+      class: 'input',
+      type: 'number',
+      min: '0',
+      placeholder: 'Nhập số acc phải Done...',
+      style: 'max-width:180px;',
+    })
+
+    const applyBtn = h('button', { type: 'button', class: 'btn btn-primary' }, 'Áp dụng')
+    const checkboxes = []
+
+    function updateApplyLabel() {
+      const checkedCount = checkboxes.filter((c) => c.input.checked).length
+      applyBtn.textContent = checkedCount > 0 ? `Áp dụng (${checkedCount} nhóm)` : 'Áp dụng'
+    }
+
+    const listBox = h(
+      'div',
+      {
+        style:
+          'max-height:280px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:#f8fafc;',
+      },
+      ...report.map((r) => {
+        const preChecked = scopedList.some((x) => x.subgroup_id === r.subgroup_id)
+        const cb = h('input', {
+          type: 'checkbox',
+          checked: preChecked,
+          onchange: updateApplyLabel,
+        })
+        checkboxes.push({ subgroup: r, input: cb })
+
+        return h(
+          'label',
+          {
+            style:
+              'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:#ffffff;border:1px solid #e2e8f0;cursor:pointer;font-size:13px;',
+          },
+          h(
+            'span',
+            { style: 'display:inline-flex;align-items:center;gap:8px;' },
+            cb,
+            h('strong', {}, `[${r.team_name}] ${r.subgroup_name}`),
+            h('span', { style: 'color:#64748b;font-size:12px;' }, `(${r.member_count} TV)`)
+          ),
+          h(
+            'span',
+            { style: 'font-size:12px;color:#475569;' },
+            `KPI hiện tại: ${r.target_votes ?? 0} acc`
+          )
+        )
+      })
+    )
+
+    applyBtn.onclick = async () => {
+      const rawVal = kpiInput.value.trim()
+      const targetVotes = Number(rawVal)
+      if (rawVal === '' || !Number.isFinite(targetVotes) || targetVotes < 0) {
+        return toast('Nhập số acc KPI hợp lệ (>= 0).', 'err')
+      }
+      const chosen = checkboxes.filter((c) => c.input.checked).map((c) => c.subgroup)
+      if (!chosen.length) {
+        return toast('Chọn ít nhất 1 nhóm nhỏ để áp dụng KPI.', 'err')
+      }
+
+      applyBtn.disabled = true
+      try {
+        await Promise.all(
+          chosen.map((sg) =>
+            rpcAuthed('set_subgroup_daily_kpi', {
+              p_subgroup_id: sg.subgroup_id,
+              p_target_votes: targetVotes,
+              p_kpi_date: selectedDate,
+            })
+          )
+        )
+        d.close()
+        toast(`Đã giao KPI ${targetVotes} acc cho ${chosen.length} nhóm nhỏ.`, 'ok')
+        await load()
+      } catch (err) {
+        toast(err.message, 'err')
+        applyBtn.disabled = false
+      }
+    }
+
+    const selectAllBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        onclick: () => {
+          checkboxes.forEach((c) => (c.input.checked = true))
+          updateApplyLabel()
+        },
+      },
+      'Chọn tất cả'
+    )
+
+    const clearAllBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        onclick: () => {
+          checkboxes.forEach((c) => (c.input.checked = false))
+          updateApplyLabel()
+        },
+      },
+      'Bỏ chọn hết'
+    )
+
+    updateApplyLabel()
+
+    const d = openDialog(
+      `Giao KPI hàng loạt — Ngày ${selectedDate}`,
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:12px;' },
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+          h('label', { style: 'font-size:13px;font-weight:600;' }, 'Số acc KPI phải Done:'),
+          kpiInput,
+          h('span', { style: 'font-size:13px;color:#475569;' }, 'acc')
+        ),
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;' },
+          h('span', { style: 'font-size:13px;font-weight:600;' }, 'Chọn nhóm nhỏ áp dụng:'),
+          h('div', { style: 'display:flex;gap:6px;' }, selectAllBtn, clearAllBtn)
+        ),
+        listBox
+      ),
+      [applyBtn]
+    )
+    setTimeout(() => kpiInput.focus(), 30)
+  }
+
+  function renderKpiReport() {
+    const filteredReport =
+      selectedTeamFilter === 'ALL'
+        ? report
+        : report.filter((r) => getTeamIdByName(r.team_name) === selectedTeamFilter)
+
+    if (!filteredReport.length) {
+      kpiSection.replaceChildren(
+        h('p', { class: 'notice' }, 'Chưa có nhóm nhỏ nào trong mục đang chọn. Bấm "+ Tạo nhóm nhỏ" để thêm mới.')
+      )
       return
     }
 
     const tbody = h('tbody')
-    for (const r of report) {
-      const kpiInput = h('input', {
-        class: 'input',
-        type: 'number',
-        min: '0',
-        value: String(r.target_votes ?? 0),
-        style: 'width:95px;',
-        disabled: !isAdmin,
-      })
+    for (const r of filteredReport) {
+      const targetVal = Number(r.target_votes ?? 0)
+      const doneVal = Number(r.done_votes ?? 0)
+      const pct = targetVal > 0 ? Math.min(100, Math.round((doneVal / targetVal) * 100)) : Number(r.completion_pct ?? 0)
+      const isCompleted = targetVal > 0 && doneVal >= targetVal
 
-      const saveKpiBtn = isAdmin
-        ? h(
-            'button',
-            {
-              class: 'btn',
-              style: 'padding:5px 10px; font-size:12px;',
-              onclick: async () => {
-                saveKpiBtn.disabled = true
-                try {
-                  await rpcAuthed('set_subgroup_daily_kpi', {
-                    p_subgroup_id: r.subgroup_id,
-                    p_target_votes: Number(kpiInput.value || 0),
-                    p_kpi_date: selectedDate,
-                  })
-                  toast(`Đã giao KPI ${kpiInput.value} lượt cho ${r.subgroup_name}`, 'ok')
-                  await load()
-                } catch (err) {
-                  toast(err.message, 'err')
-                } finally {
-                  saveKpiBtn.disabled = false
-                }
-              },
-            },
-            'Giao KPI'
-          )
-        : null
+      let kpiCellContent
+      if (isAdmin) {
+        const kpiInput = h('input', {
+          class: 'input',
+          type: 'number',
+          min: '0',
+          value: String(targetVal),
+          style: 'width:85px;',
+        })
+
+        const saveSingleKpi = async () => {
+          saveKpiBtn.disabled = true
+          try {
+            await rpcAuthed('set_subgroup_daily_kpi', {
+              p_subgroup_id: r.subgroup_id,
+              p_target_votes: Number(kpiInput.value || 0),
+              p_kpi_date: selectedDate,
+            })
+            toast(`Đã cập nhật KPI ${kpiInput.value} acc cho ${r.subgroup_name}`, 'ok')
+            await load()
+          } catch (err) {
+            toast(err.message, 'err')
+          } finally {
+            saveKpiBtn.disabled = false
+          }
+        }
+
+        kpiInput.onkeydown = (e) => {
+          if (e.key === 'Enter') saveSingleKpi()
+        }
+
+        const saveKpiBtn = h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-sm',
+            style: 'padding:5px 10px; font-size:12px;',
+            onclick: saveSingleKpi,
+          },
+          'Lưu'
+        )
+
+        kpiCellContent = h(
+          'div',
+          { style: 'display:flex; gap:6px; align-items:center;' },
+          kpiInput,
+          h('span', { style: 'font-size:12px;color:#64748b;' }, 'acc'),
+          saveKpiBtn
+        )
+      } else {
+        kpiCellContent =
+          targetVal > 0
+            ? h('strong', { style: 'font-size:14px;' }, `${targetVal} acc`)
+            : h('span', { style: 'font-size:12px;color:#94a3b8;' }, 'Chưa giao KPI')
+      }
+
+      const progressBar = h(
+        'div',
+        {
+          style:
+            'width:100%;max-width:170px;height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:4px;',
+        },
+        h('div', {
+          style: `width:${pct}%;height:100%;background:${isCompleted ? '#16a34a' : '#2563eb'};border-radius:999px;transition:width .2s;`,
+        })
+      )
 
       const noReviewerWarn =
         Number(r.reviewer_count) === 0
-          ? h('span', { style: 'color:#b91c1c; font-size:11px; font-weight:700; display:block;' }, '⚠ Thiếu người rà soát vote')
+          ? h('span', { style: 'color:#b91c1c; font-size:11px; font-weight:700; display:block;' }, '⚠ Thiếu người rà soát')
           : h('span', { style: 'color:#15803d; font-size:11px; display:block;' }, `${r.reviewer_count} người rà soát`)
 
       tbody.append(
         h(
           'tr',
           {},
-          h('td', {}, h('strong', {}, r.subgroup_name), isAdmin ? h('div', { style: 'font-size:11px; color:var(--muted);' }, r.team_name) : ''),
+          h(
+            'td',
+            {},
+            h('strong', {}, r.subgroup_name),
+            isAdmin ? h('div', { style: 'font-size:11px; color:var(--muted);' }, r.team_name) : ''
+          ),
           h('td', {}, `${r.member_count} TV`, noReviewerWarn),
-          h('td', {}, h('div', { style: 'display:flex; gap:6px; align-items:center;' }, kpiInput, saveKpiBtn)),
-          h('td', {}, h('strong', {}, String(r.done_votes)), ` / ${r.target_votes} (${r.completion_pct}%)`),
+          h('td', {}, kpiCellContent),
+          h(
+            'td',
+            {},
+            h(
+              'div',
+              { style: 'font-size:13px;' },
+              h('strong', { style: isCompleted ? 'color:#15803d;' : '' }, `${doneVal} / ${targetVal} acc`),
+              ` (${pct}%)`,
+              isCompleted ? ' ✓' : ''
+            ),
+            progressBar
+          ),
           h(
             'td',
             {},
@@ -170,7 +500,7 @@ export function renderSubgroupsTab(container, user) {
     }
 
     kpiSection.replaceChildren(
-      h('h4', { style: 'margin:14px 0 8px;' }, `Tiến độ KPI & Dữ liệu Tick Check ngày ${selectedDate}`),
+      h('h4', { style: 'margin:10px 0 8px;' }, `Tiến độ KPI & Dữ liệu Tick Check ngày ${selectedDate}`),
       h(
         'div',
         { class: 'table-wrap' },
@@ -180,7 +510,13 @@ export function renderSubgroupsTab(container, user) {
           h(
             'thead',
             {},
-            h('tr', {}, ...['Nhóm nhỏ', 'Quy mô', 'KPI ngày', 'Tiến độ Done', 'Kết quả Rà soát (Tick Check)'].map((t) => h('th', {}, t)))
+            h(
+              'tr',
+              {},
+              ...['Nhóm nhỏ', 'Quy mô', 'KPI ngày (Acc phải Done)', 'Tiến độ Done của group', 'Kết quả Rà soát (Tick Check)'].map(
+                (t) => h('th', {}, t)
+              )
+            )
           ),
           tbody
         )
@@ -188,47 +524,12 @@ export function renderSubgroupsTab(container, user) {
     )
   }
 
-  function renderSubgroupCreator() {
-    const teamSelect = h(
-      'select',
-      { class: 'input', style: 'max-width:220px;' },
-      ...teams.map((t) => h('option', { value: t.id }, `${t.name} (${t.subgroup_count}/10 nhóm)`))
-    )
-    const nameInput = h('input', {
-      class: 'input',
-      placeholder: 'Tên nhóm nhỏ mới (VD: Nhóm 1 - Ca sáng)',
-      style: 'max-width:260px;',
-    })
-    const createBtn = h(
-      'button',
-      {
-        class: 'btn',
-        onclick: async () => {
-          const teamId = teamSelect.value
-          const name = nameInput.value.trim()
-          if (!teamId || !name) return toast('Chọn Team và nhập tên nhóm nhỏ.', 'err')
-          createBtn.disabled = true
-          try {
-            await rpcAuthed('manage_subgroup', {
-              p_action: 'create',
-              p_team_id: teamId,
-              p_name: name,
-            })
-            nameInput.value = ''
-            toast(`Đã tạo nhóm nhỏ "${name}"`, 'ok')
-            await load()
-          } catch (err) {
-            toast(err.message, 'err')
-          } finally {
-            createBtn.disabled = false
-          }
-        },
-      },
-      '+ Tạo nhóm nhỏ'
-    )
+  function renderSubgroupChips() {
+    const filteredTeams =
+      selectedTeamFilter === 'ALL' ? teams : teams.filter((t) => t.id === selectedTeamFilter)
 
     const chips = []
-    for (const t of teams) {
+    for (const t of filteredTeams) {
       for (const sg of t.subgroups || []) {
         chips.push(
           h(
@@ -245,7 +546,12 @@ export function renderSubgroupsTab(container, user) {
                 style: 'border:none; background:none; color:#dc2626; cursor:pointer; font-weight:700;',
                 title: 'Xóa nhóm nhỏ',
                 onclick: async () => {
-                  if (!window.confirm(`Xóa nhóm "${sg.name}"? Thành viên trong nhóm sẽ chuyển về trạng thái chưa phân nhóm nhỏ.`)) return
+                  if (
+                    !window.confirm(
+                      `Xóa nhóm "${sg.name}"? Thành viên trong nhóm sẽ chuyển về trạng thái chưa phân nhóm nhỏ.`
+                    )
+                  )
+                    return
                   try {
                     await rpcAuthed('manage_subgroup', { p_action: 'delete', p_subgroup_id: sg.id })
                     toast(`Đã xóa nhóm "${sg.name}"`, 'ok')
@@ -262,21 +568,23 @@ export function renderSubgroupsTab(container, user) {
       }
     }
 
+    if (!chips.length) {
+      subManageSection.replaceChildren()
+      return
+    }
+
     subManageSection.replaceChildren(
-      h('h4', { style: 'margin:18px 0 8px;' }, 'Tạo / Quản lý Nhóm nhỏ (Tối đa 10 nhóm / Team lớn)'),
-      h(
-        'div',
-        { style: 'display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;' },
-        isAdmin ? teamSelect : null,
-        nameInput,
-        createBtn
-      ),
+      h('h4', { style: 'margin:16px 0 8px;' }, 'Danh sách Nhóm nhỏ đang hiển thị (Tối đa 10 nhóm / Team lớn)'),
       h('div', { style: 'display:flex; gap:8px; flex-wrap:wrap;' }, ...chips)
     )
   }
 
   function renderMemberAssignment() {
-    const assignable = members.filter((m) => m.role !== 'admin' && m.role !== 'leader')
+    const assignable = members.filter((m) => {
+      if (m.role === 'admin' || m.role === 'leader') return false
+      if (selectedTeamFilter !== 'ALL' && m.team_id !== selectedTeamFilter) return false
+      return true
+    })
     const tbody = h('tbody')
 
     for (const m of assignable) {
@@ -326,8 +634,21 @@ export function renderSubgroupsTab(container, user) {
           {},
           h('td', {}, h('strong', {}, m.name), h('div', { style: 'font-size:11px; color:var(--muted);' }, m.code)),
           h('td', {}, m.team_name || h('span', { style: 'color:#b91c1c;' }, 'Chưa có Team')),
-          h('td', {}, m.team_id ? subSelect : h('span', { style: 'font-size:12px; color:var(--muted);' }, 'Cần gán Team lớn trước')),
-          h('td', {}, h('label', { style: 'display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;' }, revCheckbox, 'Rà soát vote')),
+          h(
+            'td',
+            {},
+            m.team_id ? subSelect : h('span', { style: 'font-size:12px; color:var(--muted);' }, 'Cần gán Team lớn trước')
+          ),
+          h(
+            'td',
+            {},
+            h(
+              'label',
+              { style: 'display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;' },
+              revCheckbox,
+              'Rà soát vote'
+            )
+          ),
           h('td', {}, m.team_id ? saveBtn : '—')
         )
       )
@@ -344,12 +665,25 @@ export function renderSubgroupsTab(container, user) {
           h(
             'thead',
             {},
-            h('tr', {}, ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Quyền Rà soát', 'Thao tác'].map((t) => h('th', {}, t)))
+            h(
+              'tr',
+              {},
+              ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Quyền Rà soát', 'Thao tác'].map((t) =>
+                h('th', {}, t)
+              )
+            )
           ),
           tbody
         )
       )
     )
+  }
+
+  function rerenderFilteredViews() {
+    renderFilterTabs()
+    renderKpiReport()
+    renderSubgroupChips()
+    renderMemberAssignment()
   }
 
   async function load() {
@@ -364,9 +698,7 @@ export function renderSubgroupsTab(container, user) {
       members = userList || []
       report = kpiRows || []
 
-      renderKpiReport()
-      renderSubgroupCreator()
-      renderMemberAssignment()
+      rerenderFilteredViews()
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
       statusLine.className = 'notice'
     } catch (err) {
