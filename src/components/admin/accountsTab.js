@@ -20,10 +20,29 @@ function shortDateLabel(dateStr) {
   return `${d}/${m}`
 }
 
+function fullDateLabel(dateStr) {
+  const [y, m, d] = dateStr.split('-')
+  return `${d}/${m}/${y}`
+}
+
 function formatTimeVN(iso) {
   if (!iso) return '—'
   return new Intl.DateTimeFormat('vi-VN', {
     timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(iso))
+}
+
+function formatDateTimeVN(iso) {
+  if (!iso) return ''
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -37,11 +56,22 @@ function maxStormMultiplier(a) {
   return Math.max(fromRecs, Number(a.last_storm_multiplier) || 1)
 }
 
+function csvCell(val) {
+  const s = val == null ? '' : String(val)
+  if (/[",\n\r;]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`
+  }
+  return s
+}
+
 export function renderAccountsTab(el) {
   let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
-  const dateBar = h('div', { class: 'toolbar', style: 'margin-bottom:8px;flex-wrap:wrap;gap:6px;' })
+  const dateBar = h('div', {
+    class: 'toolbar',
+    style: 'margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;',
+  })
   const datePicker = h('input', {
     type: 'date',
     class: 'input',
@@ -58,30 +88,153 @@ export function renderAccountsTab(el) {
     },
   })
 
+  function exportDailyRecordsCsv() {
+    const targetList = applyFilterAndSort(rows)
+    if (!targetList.length) {
+      toast('Không có dữ liệu tài khoản để xuất CSV.', 'err')
+      return
+    }
+
+    const headers = [
+      'Ngày thống kê',
+      'Loại tài khoản',
+      'Tài khoản (Identifier)',
+      'Trạng thái hiện tại',
+      'Chu kỳ cooldown (giờ)',
+      'Thời điểm mở lại (nếu cooldown)',
+      'Người đang giữ acc',
+      'Tổng lượt Done trong ngày',
+      'Tổng vote quy đổi trong ngày',
+      'Lần thứ',
+      'Member thực hiện',
+      'Giờ bấm Done',
+      'Thời gian Done đầy đủ',
+      'Hệ số Bão',
+      'Vote quy đổi lượt này',
+      'Khung giờ Bão',
+    ]
+
+    const stateLabelMap = {
+      free: STATES.free || 'Sẵn sàng',
+      assigned: STATES.assigned || 'Đang làm',
+      cooldown: STATES.cooldown || 'Cooldown',
+      off: STATES.off || 'Tạm khóa',
+    }
+
+    const csvLines = [headers.map(csvCell).join(',')]
+
+    for (const a of targetList) {
+      const recs = a.records || []
+      const doneCount = recs.length
+      const totalVotePoints = recs.reduce((sum, r) => sum + (Number(r.storm_multiplier) || 1), 0)
+      const typeName = TYPES[a.type] || a.type || ''
+      const curState =
+        a.state === 'off'
+          ? (ACCOUNT_STATUS[a.status] || stateLabelMap.off)
+          : (stateLabelMap[a.state] || a.state || '')
+      const availTime = a.state === 'cooldown' && a.available_at ? formatDateTimeVN(a.available_at) : ''
+      const holder = a.state === 'assigned' ? (a.assigned_to || '') : ''
+
+      if (!recs.length) {
+        csvLines.push(
+          [
+            fullDateLabel(f.date),
+            typeName,
+            a.identifier || '',
+            curState,
+            a.cooldown_hours ?? defaultHours,
+            availTime,
+            holder,
+            0,
+            0,
+            0,
+            '',
+            '',
+            '',
+            '',
+            0,
+            '',
+          ]
+            .map(csvCell)
+            .join(',')
+        )
+      } else {
+        recs.forEach((rec, idx) => {
+          const mult = Number(rec.storm_multiplier) || 1
+          csvLines.push(
+            [
+              fullDateLabel(f.date),
+              typeName,
+              a.identifier || '',
+              curState,
+              a.cooldown_hours ?? defaultHours,
+              availTime,
+              holder,
+              doneCount,
+              totalVotePoints,
+              idx + 1,
+              rec.member_name || '',
+              formatTimeVN(rec.completed_at),
+              formatDateTimeVN(rec.completed_at),
+              `x${mult}`,
+              mult,
+              mult > 1 ? (rec.storm_window || 'Giờ Bão') : 'Giờ thường',
+            ]
+              .map(csvCell)
+              .join(',')
+          )
+        })
+      }
+    }
+
+    const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `thong_ke_vote_tai_khoan_${f.date}.csv`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast(`Đã xuất báo cáo CSV ngày ${fullDateLabel(f.date)} (${targetList.length} tài khoản).`)
+  }
+
   function renderDateBar() {
     const today = vnDateStr(0)
-    const presets = [
-      { label: `Hôm nay (${shortDateLabel(today)})`, val: today },
-      { label: `Hôm qua (${shortDateLabel(vnDateStr(-1))})`, val: vnDateStr(-1) },
-      { label: shortDateLabel(vnDateStr(-2)), val: vnDateStr(-2) },
-    ]
     datePicker.value = f.date
     dateBar.replaceChildren(
-      ...presets.map((p) =>
-        h('button', {
-          type: 'button',
-          class: `btn btn-sm ${f.date === p.val ? 'btn-primary' : 'btn-ghost'}`,
-          onclick: () => {
-            if (f.date === p.val) return
-            f.date = p.val
-            f.storm = ''
-            limit = PAGE_SIZE
-            renderDateBar()
-            load()
+      h(
+        'div',
+        { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `btn btn-sm ${f.date === today ? 'btn-primary' : 'btn-ghost'}`,
+            onclick: () => {
+              if (f.date === today) return
+              f.date = today
+              f.storm = ''
+              limit = PAGE_SIZE
+              renderDateBar()
+              load()
+            },
           },
-        }, p.label),
+          `Hôm nay (${shortDateLabel(today)})`
+        ),
+        datePicker
       ),
-      datePicker,
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          style: 'white-space:nowrap;',
+          title: 'Xuất file CSV thống kê chi tiết toàn bộ lượt vote của ngày đang chọn',
+          onclick: exportDailyRecordsCsv,
+        },
+        'Xuất CSV'
+      )
     )
   }
 
@@ -105,7 +258,17 @@ export function renderAccountsTab(el) {
     h('option', { value: 'cooldown_asc' }, 'Cooldown: Sắp hồi xong trước'))
 
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: onFile })
-  const summary = h('p', { class: 'muted summary' }, 'Đang tải…')
+  const summaryLeft = h('span', {}, 'Đang tải…')
+  const summaryRight = h('span', { style: 'font-weight:600;' }, '')
+  const summary = h(
+    'div',
+    {
+      class: 'muted summary',
+      style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:8px 0;',
+    },
+    summaryLeft,
+    summaryRight
+  )
   const box = h('div', { class: 'table-wrap' })
   const more = h('button', { class: 'btn btn-ghost more', onclick: () => { limit += PAGE_SIZE; renderTable() } }, 'Hiện thêm')
 
@@ -132,7 +295,7 @@ export function renderAccountsTab(el) {
 
     const opts = [
       h('option', { value: '', selected: f.storm === '' }, 'Mọi khung giờ'),
-      h('option', { value: 'any_storm', selected: f.storm === 'any_storm' }, '⚡ Đã vote giờ Bão (tất cả x2–x5)'),
+      h('option', { value: 'any_storm', selected: f.storm === 'any_storm' }, '⚡ Đã vote giờ Bão (x2, x3, x5)'),
       ...Array.from(windowMap.entries()).map(([key, count]) => {
         const [win, mult] = key.split('|')
         return h('option', { value: `win:${win}`, selected: f.storm === `win:${win}` }, `🕒 Khung ${win} (x${mult}) • ${count} lượt`)
@@ -338,7 +501,8 @@ export function renderAccountsTab(el) {
       (sum, a) => sum + (a.records || []).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
       0,
     )
-    summary.textContent = `Hiển thị ${list.length}/${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa) • Ngày ${shortDateLabel(f.date)}: ${totalDoneToday} lượt Done (${totalStormVotesToday} lượt giờ Bão ⚡).`
+    summaryLeft.textContent = `Hiển thị ${list.length}/${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa).`
+    summaryRight.textContent = `Ngày ${shortDateLabel(f.date)}: ${totalDoneToday} lượt Done (${totalStormVotesToday} lượt giờ Bão ⚡)`
     more.hidden = list.length <= limit
 
     box.replaceChildren(h('table', { class: 'table' },
