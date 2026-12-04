@@ -10,3 +10,7 @@ export const setMembership = (userId, teamId, role) =>
 export const voteReport = () => rpcAuthed('admin_team_vote_report')
 export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
 export const teamDailyHistory = () => rpcAuthed('admin_team_daily_history')
+
+export const listAdmins = () => rpcAuthed('admin_list_admins')
+export const adminVoteStats = () => rpcAuthed('admin_individual_vote_stats')
+export const adminDailyHistory = () => rpcAuthed('admin_individual_daily_history')
