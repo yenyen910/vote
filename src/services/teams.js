@@ -14,3 +14,8 @@ export const teamDailyHistory = () => rpcAuthed('admin_team_daily_history')
 export const listAdmins = () => rpcAuthed('admin_list_admins')
 export const adminVoteStats = () => rpcAuthed('admin_individual_vote_stats')
 export const adminDailyHistory = () => rpcAuthed('admin_individual_daily_history')
+export const importTeamMembersCsv = (rows) =>
+  rpcAuthed('admin_import_team_members_csv', { p_rows: rows })
+
+export const importSubgroupMembersCsv = (rows) =>
+  rpcAuthed('subgroup_import_members_csv', { p_rows: rows })
