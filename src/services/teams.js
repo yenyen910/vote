@@ -7,6 +7,6 @@ export const dashboardStats = (teamId = null) => rpcAuthed('team_dashboard_stats
 export const setMembership = (userId, teamId, role) =>
   rpcAuthed('team_set_membership', { p_user_id: userId, p_team_id: teamId, p_role: role })
 
-// Admin-only report, both periods in one server snapshot.
 export const voteReport = () => rpcAuthed('admin_team_vote_report')
 export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
+export const teamDailyHistory = () => rpcAuthed('admin_team_daily_history')
