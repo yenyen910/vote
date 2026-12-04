@@ -1,16 +1,18 @@
 import { h } from '../../utils/dom.js'
-import { listTeams, createTeam, deleteTeam, directory, dashboardStats, setMembership, voteReport } from '../../services/teams.js'
+import { listTeams, createTeam, deleteTeam, directory, dashboardStats, setMembership, voteReport, teamDailyHistory } from '../../services/teams.js'
 import { confirmDialog } from '../dialog.js'
 import { voteKpi, summarizeVoteRows } from './voteReport.js'
 
 export function renderTeamsTab(root) {
   let alive = true
-  let selectedTeamFilter = 'ALL' // 'ALL' | 'UNASSIGNED' | <team_id>
+  let selectedTeamFilter = 'ALL'
+  let expandedTeamHistory = new Set()
   let searchQuery = ''
   let cachedTeams = []
   let cachedUsers = []
   let cachedStats = null
   let cachedVoteReport = null
+  let cachedTeamHistory = []
   let voteReportState = 'loading'
   let loadVersion = 0
 
@@ -26,12 +28,75 @@ export function renderTeamsTab(root) {
     message.className = error ? 'notice notice-err' : 'notice'
   }
 
-  function formatTeamDone(row, fallbackBase) {
-    if (!row) return `${fallbackBase}`
-    if (row.final != null && row.bonus != null) {
-      return row.bonus > 0 ? `${row.final} (${row.base} gốc + ${row.bonus} thêm)` : `${row.final}`
-    }
-    return `${row.base} gốc`
+  function formatDateVi(isoDate) {
+    if (!isoDate) return '—'
+    const [y, m, d] = String(isoDate).split('-')
+    return d && m && y ? `${d}/${m}/${y}` : isoDate
+  }
+
+  function buildMetricBox(title, row, fallbackBase, extraHeaderNode = null) {
+    const base = row?.base ?? fallbackBase ?? 0
+    const finalVote = row?.final != null ? row.final : base
+    const bonus = row?.bonus != null ? row.bonus : 0
+
+    const activeMults = [2, 3, 4, 5]
+      .filter((m) => (row?.[`x${m}`] || 0) > 0)
+      .map((m) => `x${m}`)
+    const multTag = activeMults.length ? ` (${activeMults.join(', ')})` : ''
+
+    return h(
+      'div',
+      {
+        style:
+          'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;',
+      },
+      h(
+        'div',
+        {
+          style: 'display:flex;align-items:center;justify-content:space-between;gap:4px;',
+        },
+        h(
+          'span',
+          {
+            style:
+              'font-size:0.7rem;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.04em;',
+          },
+          title
+        ),
+        extraHeaderNode
+      ),
+      h(
+        'div',
+        {
+          style: 'font-size:1.15rem;font-weight:800;color:#0f172a;line-height:1.2;',
+        },
+        `${Number(finalVote).toLocaleString('vi-VN')} vote`
+      ),
+      h(
+        'div',
+        {
+          style:
+            'margin-top:3px;padding-top:4px;border-top:1px dashed #cbd5e1;font-size:0.76rem;color:#334155;font-weight:500;',
+        },
+        `${Number(base).toLocaleString('vi-VN')} acc gốc`
+      ),
+      bonus > 0
+        ? h(
+            'span',
+            {
+              style:
+                'align-self:flex-start;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:1px 6px;border-radius:999px;font-size:0.72rem;font-weight:600;',
+            },
+            `+${Number(bonus).toLocaleString('vi-VN')} bonus khung bão${multTag}`
+          )
+        : h(
+            'span',
+            {
+              style: 'margin-top:2px;font-size:0.72rem;color:#94a3b8;',
+            },
+            'Chưa có bonus bão'
+          )
+    )
   }
 
   function renderDashboard() {
@@ -43,7 +108,6 @@ export function renderTeamsTab(root) {
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
 
-    // Chuẩn hóa dữ liệu từng team từ voteReport (tách rõ base, bonus, final)
     let todaySummaryMap = {}
     let allSummaryMap = {}
     if (cachedVoteReport?.today?.rows && cachedVoteReport?.all?.rows) {
@@ -57,11 +121,16 @@ export function renderTeamsTab(root) {
           allSummaryMap[raw.team_id || raw.team_name] = allNorm[idx]
         })
       } catch {
-        // Bỏ qua nếu dữ liệu chưa sẵn sàng, fallback về statsMap
+        // Fallback sang statsMap
       }
     }
 
-    // Form tạo team mới
+    const historyByTeam = {}
+    for (const item of cachedTeamHistory) {
+      if (!historyByTeam[item.team_id]) historyByTeam[item.team_id] = []
+      historyByTeam[item.team_id].push(item)
+    }
+
     const nameInput = h('input', {
       class: 'input',
       required: true,
@@ -93,7 +162,6 @@ export function renderTeamsTab(root) {
       addBtn
     )
 
-    // KPI tổng toàn hệ thống
     const kpiGrid = h(
       'div',
       { class: 'team-kpi-grid' },
@@ -110,7 +178,6 @@ export function renderTeamsTab(root) {
       voteKpi('Tổng Done (Toàn hệ thống)', doneTotal, cachedVoteReport, 'all', voteReportState)
     )
 
-    // Lưới thẻ từng Team
     const teamCards = cachedTeams.map((t) => {
       const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
       const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
@@ -119,16 +186,28 @@ export function renderTeamsTab(root) {
       const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
       const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
       const allRow = allSummaryMap[t.id] || allSummaryMap[t.name]
-
-      // Count gốc chỉ đếm số lượt thực tế (không cộng thêm hệ số)
-      const countBaseToday = todayRow ? todayRow.base : stFallback.done_today
-      const countBaseTotal = allRow ? allRow.base : stFallback.done_total
-
-      // Done hôm nay và Done tổng = vote gốc + lượt cộng thêm
-      const doneTodayText = formatTeamDone(todayRow, stFallback.done_today)
-      const doneTotalText = formatTeamDone(allRow, stFallback.done_total)
-
       const isSelected = selectedTeamFilter === t.id
+      const isHistoryOpen = expandedTeamHistory.has(t.id)
+      const teamDays = historyByTeam[t.id] || []
+
+      const historyToggleBtn = h(
+        'button',
+        {
+          type: 'button',
+          title: 'Xem lịch sử vote qua từng ngày của team này',
+          style: `background:${isHistoryOpen ? '#1e293b' : '#e2e8f0'};color:${isHistoryOpen ? '#fff' : '#334155'};border:none;border-radius:999px;padding:2px 7px;font-size:0.68rem;font-weight:600;cursor:pointer;line-height:1.3;`,
+          onclick: (e) => {
+            e.stopPropagation()
+            if (expandedTeamHistory.has(t.id)) {
+              expandedTeamHistory.delete(t.id)
+            } else {
+              expandedTeamHistory.add(t.id)
+            }
+            renderDashboard()
+          },
+        },
+        `📅 Ngày ${isHistoryOpen ? '▴' : '▾'}`
+      )
 
       const delBtn = h(
         'button',
@@ -159,11 +238,67 @@ export function renderTeamsTab(root) {
         'Xóa'
       )
 
+      const dailyPanel = isHistoryOpen
+        ? h(
+            'div',
+            {
+              style:
+                'margin-top:4px;padding:8px 10px;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;font-size:0.78rem;',
+              onclick: (e) => e.stopPropagation(),
+            },
+            h(
+              'div',
+              {
+                style:
+                  'font-weight:700;color:#334155;margin-bottom:6px;display:flex;justify-content:space-between;',
+              },
+              h('span', {}, `Lịch sử theo ngày (${teamDays.length} ngày)`),
+              h(
+                'span',
+                {
+                  style: 'cursor:pointer;color:#64748b;font-weight:500;',
+                  onclick: () => {
+                    expandedTeamHistory.delete(t.id)
+                    renderDashboard()
+                  },
+                },
+                'Thu gọn ✕'
+              )
+            ),
+            teamDays.length
+              ? h(
+                  'div',
+                  { style: 'display:flex;flex-direction:column;gap:4px;max-height:160px;overflow-y:auto;' },
+                  ...teamDays.map((d) => {
+                    const bonusText =
+                      Number(d.bonus_votes) > 0
+                        ? ` (${Number(d.base_votes).toLocaleString('vi-VN')} acc + ${Number(d.bonus_votes).toLocaleString('vi-VN')} bonus)`
+                        : ` (${Number(d.base_votes).toLocaleString('vi-VN')} acc)`
+                    return h(
+                      'div',
+                      {
+                        style:
+                          'display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px dashed #e2e8f0;',
+                      },
+                      h('span', { style: 'font-weight:600;color:#0f172a;' }, formatDateVi(d.vote_date)),
+                      h(
+                        'span',
+                        { style: 'color:#334155;' },
+                        h('strong', {}, `${Number(d.final_votes).toLocaleString('vi-VN')} vote`),
+                        h('span', { style: 'color:#64748b;font-size:0.74rem;' }, bonusText)
+                      )
+                    )
+                  })
+                )
+              : h('div', { style: 'color:#94a3b8;font-style:italic;' }, 'Chưa có dữ liệu vote theo ngày.')
+          )
+        : null
+
       return h(
         'section',
         {
           class: 'team-mini-card',
-          style: isSelected ? 'border-color: #1e293b; background: #f1f5f9;' : '',
+          style: `display:flex;flex-direction:column;gap:8px;${isSelected ? 'border-color:#1e293b;background:#f1f5f9;box-shadow:0 0 0 1px #1e293b;' : ''}`,
           onclick: () => {
             selectedTeamFilter = isSelected ? 'ALL' : t.id
             renderDashboard()
@@ -177,18 +312,16 @@ export function renderTeamsTab(root) {
             delBtn
           )
         ),
-        h('p', { style: 'margin: 4px 0; font-size: 0.85rem; color: #475569;' },
+        h('div', { style: 'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' },
           `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
         ),
-        h('p', { style: 'margin: 4px 0 0; font-size: 0.83rem; color: #334155;' },
-          `Count gốc: Hôm nay ${countBaseToday} • Tổng ${countBaseTotal}`
+        h('div', {
+          style: 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;',
+        },
+          buildMetricBox('Hôm nay', todayRow, stFallback.done_today, null),
+          buildMetricBox('Tổng cộng dồn', allRow, stFallback.done_total, historyToggleBtn)
         ),
-        h('p', { style: 'margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: #0f172a;' },
-          `Done hôm nay: ${doneTodayText}`
-        ),
-        h('p', { style: 'margin: 2px 0 0; font-size: 0.85rem; font-weight: 600; color: #0f172a;' },
-          `Done tổng: ${doneTotalText}`
-        )
+        dailyPanel
       )
     })
 
@@ -199,7 +332,6 @@ export function renderTeamsTab(root) {
           createForm
         ),
         kpiGrid,
-        h('p', { class: 'vote-report-meta' }, 'Count gốc: số lượt Done thực tế. Done hôm nay & Done tổng: vote gốc + lượt cộng thêm theo hệ số đã ghi nhận.'),
         voteReportState === 'error' ? h('p', { class: 'notice notice-err' }, 'Chưa tải được báo cáo hệ số từ Supabase. Lượt gốc vẫn hiển thị.') : null,
         h('div', { class: 'team-overview-grid' }, ...teamCards)
       )
@@ -370,9 +502,13 @@ export function renderTeamsTab(root) {
       renderAssignmentTable()
       say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
       try {
-        const report = await voteReport()
+        const [report, history] = await Promise.all([
+          voteReport(),
+          teamDailyHistory().catch(() => []),
+        ])
         if (!alive || version !== loadVersion) return
         cachedVoteReport = report
+        cachedTeamHistory = Array.isArray(history) ? history : []
         voteReportState = 'ready'
       } catch {
         if (!alive || version !== loadVersion) return
