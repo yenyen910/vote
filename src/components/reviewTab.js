@@ -1,5 +1,5 @@
 import { h } from '../utils/dom.js'
-import { rpc } from '../services/api.js'
+import { rpcAuthed } from '../services/api.js'
 import { toast } from './toast.js'
 
 const STATUS_LABELS = {
@@ -53,8 +53,7 @@ export function renderReviewTab(container, user) {
       if (note === null) return
     }
     try {
-      await rpc('review_vote_assignment', {
-        p_code: user.code,
+      await rpcAuthed('review_vote_assignment', {
         p_assignment_id: item.assignment_id,
         p_status: newStatus,
         p_note: note,
@@ -87,71 +86,4 @@ export function renderReviewTab(container, user) {
         },
       }, 'Copy')
 
-      const actions = h('div', { style: 'display:flex; gap:6px; flex-wrap:wrap;' },
-        h('button', {
-          class: 'btn',
-          style: 'background:#16a34a; color:#fff; border-color:#16a34a; padding:5px 10px; font-size:12px;',
-          disabled: r.check_status === 'verified',
-          onclick: () => handleCheck(r, 'verified'),
-        }, '✓ Tick Check'),
-        h('button', {
-          class: 'btn',
-          style: 'background:#dc2626; color:#fff; border-color:#dc2626; padding:5px 10px; font-size:12px;',
-          disabled: r.check_status === 'missing',
-          onclick: () => handleCheck(r, 'missing'),
-        }, '✕ Sót vote')
-      )
-
-      tbody.append(
-        h('tr', {},
-          h('td', {}, h('strong', {}, r.account_type?.toUpperCase()), ' ', r.identifier, ' ', copyBtn),
-          h('td', {}, h('code', { style: 'font-size:12px;' }, r.secret_ref || '—')),
-          h('td', {}, r.voter_name, r.subgroup_name ? h('div', { style: 'font-size:11px; color:var(--muted);' }, r.subgroup_name) : ''),
-          h('td', { style: 'font-size:12px;' }, doneTime),
-          h('td', {},
-            h('span', { style: `font-weight:700; color:${badgeColor}; font-size:12px;` }, STATUS_LABELS[r.check_status] || r.check_status),
-            r.checked_by_name ? h('div', { style: 'font-size:11px; color:var(--muted);' }, `Bởi: ${r.checked_by_name}`) : '',
-            r.check_note ? h('div', { style: 'font-size:11px; color:#b91c1c;' }, r.check_note) : ''
-          ),
-          h('td', {}, actions)
-        )
-      )
-    }
-
-    listWrap.replaceChildren(
-      h('div', { class: 'table-wrap' },
-        h('table', { class: 'table' },
-          h('thead', {},
-            h('tr', {}, ...['Tài khoản', 'Mật khẩu / 2FA', 'Người vote', 'Giờ Done', 'Trạng thái Check', 'Thao tác'].map((t) => h('th', {}, t)))
-          ),
-          tbody
-        )
-      )
-    )
-  }
-
-  async function load() {
-    try {
-      const data = await rpc('get_subgroup_review_queue', {
-        p_code: user.code,
-        p_status: filterStatus,
-      })
-      if (!alive) return
-      rows = data || []
-      statusLine.textContent = `Hiển thị ${rows.length} lượt vote.`
-      statusLine.className = 'notice'
-      renderTable()
-    } catch (err) {
-      if (!alive) return
-      statusLine.textContent = err.message
-      statusLine.className = 'notice notice-err'
-    }
-  }
-
-  load()
-  const timer = setInterval(load, 30_000)
-  return () => {
-    alive = false
-    clearInterval(timer)
-  }
-}
+      const actions =
