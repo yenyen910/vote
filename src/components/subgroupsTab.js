@@ -1,6 +1,7 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { toast } from './toast.js'
+import { parseMembersCsv } from '../utils/memberCsv.js'
 
 export function renderSubgroupsTab(container, user) {
   let alive = true
@@ -188,6 +189,41 @@ export function renderSubgroupsTab(container, user) {
 
   function renderMemberAssignment() {
     const assignable = members.filter((m) => m.role !== 'admin' && m.role !== 'leader')
+
+    const csvInput = h('input', {
+      type: 'file',
+      accept: '.csv,text/csv',
+      style: 'display:none;',
+      onchange: async (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file) return
+        importCsvBtn.disabled = true
+        try {
+          const text = await file.text()
+          const parsedRows = parseMembersCsv(text, 'subgroup')
+          const res = await rpcAuthed('subgroup_import_members_csv', { p_rows: parsedRows })
+          const errNote = res.errors?.length ? ` | Lỗi ${res.errors.length} dòng: ${res.errors[0]}` : ''
+          toast(
+            `Import nhóm xong: thêm mới ${res.inserted}, cập nhật ${res.updated}.${errNote}`,
+            res.errors?.length ? 'err' : 'ok'
+          )
+          await load()
+        } catch (err) {
+          toast(err.message, 'err')
+        } finally {
+          importCsvBtn.disabled = false
+        }
+      },
+    })
+
+    const importCsvBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-primary',
+      title: 'Import CSV thành viên (cột: name, sđt, zalo, email, nhóm)',
+      onclick: () => csvInput.click(),
+    }, 'Import CSV')
+
     const tbody = h('tbody')
 
     for (const m of assignable) {
@@ -239,7 +275,10 @@ export function renderSubgroupsTab(container, user) {
     }
 
     assignSection.replaceChildren(
-      h('h4', { style: 'margin:18px 0 8px;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${assignable.length} thành viên)`),
+      h('div', { style: 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:18px 0 8px;' },
+        h('h4', { style: 'margin:0;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${assignable.length} thành viên)`),
+        h('div', { style: 'display:flex; gap:8px; align-items:center;' }, csvInput, importCsvBtn)
+      ),
       h('div', { class: 'table-wrap' },
         h('table', { class: 'table' },
           h('thead', {},
