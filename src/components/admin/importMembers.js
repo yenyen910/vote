@@ -9,10 +9,10 @@ import { sendCodesFlow } from './sendCodes.js'
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 // Tiêu đề chuẩn của file CSV. Các cột bắt buộc: name, email, role, team, nhóm (subgroup).
-// Cột sđt / zalo không bắt buộc; nếu có thì sđt và zalo là MỘT cột (ưu tiên ô có giá trị).
+// Cột liên hệ có thể đặt là zalo, sđt hoặc sdt (không bắt buộc; nếu có thì gom chung vào zalo).
 const HEADERS = {
   name: ['name', 'ten', 'hoten'],
-  zalo: ['sdt', 'zalo', 'sdtzalo', 'phone', 'sodienthoai'],
+  zalo: ['zalo', 'sdt', 'phone', 'sodienthoai', 'dienthoai', 'sdtzalo'],
   email: ['email', 'mail'],
   role: ['role', 'vaitro'],
   team: ['team', 'doi'],
@@ -21,25 +21,25 @@ const HEADERS = {
 const OPTIONAL_COLS = new Set(['zalo'])
 const MISSING_LABEL = {
   name: 'name',
-  zalo: 'sđt/zalo',
+  zalo: 'zalo / sđt / sdt',
   email: 'email',
   role: 'role',
   team: 'team',
   subgroup: 'nhóm',
 }
-const STANDARD_HEADER = 'name, email, role, team, nhóm (tùy chọn thêm cột sdt zalo)'
+const STANDARD_HEADER = 'name, email, role, team, nhóm (tùy chọn cột zalo / sđt / sdt)'
 
 // Cột hiển thị ở bản xem trước (key là tên gửi lên server)
 const COLUMNS = [
   { key: 'name', label: 'name' },
-  { key: 'zalo', label: 'sdt zalo' },
+  { key: 'zalo', label: 'zalo' },
   { key: 'email', label: 'email' },
   { key: 'role', label: 'role' },
   { key: 'team', label: 'team' },
   { key: 'subgroup', label: 'nhóm' },
 ]
 
-// "SĐT Zalo" -> "sdtzalo", "Nhóm" -> "nhom"
+// "SĐT" -> "sdt", "Nhóm" -> "nhom", "Zalo" -> "zalo"
 const simplify = (k) =>
   String(k ?? '')
     .toLowerCase()
@@ -70,7 +70,7 @@ function normalizeSubgroup(raw) {
   return val
 }
 
-// Đưa các dòng CSV về tên cột chuẩn. Chỉ báo thiếu các cột bắt buộc (không bắt buộc zalo/sdt).
+// Đưa các dòng CSV về tên cột chuẩn. Chỉ báo thiếu các cột bắt buộc (không bắt buộc zalo/sđt/sdt).
 export function normalizeMemberRows(records) {
   const present = {} // tên chuẩn -> các cột trong file thuộc nhóm đó
   for (const key of Object.keys(records[0] ?? {})) {
@@ -125,6 +125,7 @@ export function validateMembers(records, existingEmails = [], groups = null) {
   return records.map((r, i) => {
     const rawRole = (r.role || '').trim().toLowerCase()
     const isReviewerFlag = ['1', 'true', 'yes', 'x'].includes(String(r.is_reviewer ?? '').trim().toLowerCase())
+
     const cells = {
       name: (r.name ?? '').trim(),
       zalo: normalizePhone(r.zalo ?? ''),
@@ -175,7 +176,7 @@ function showMissingColumns(missing) {
     h('div', {},
       h('p', {}, `Thiếu cột: ${missing.join(', ')}`),
       h('p', {}, `Tiêu đề chuẩn: ${STANDARD_HEADER}`),
-      h('p', { class: 'muted' }, 'Cột sdt zalo là tùy chọn; nếu có thì gom cả sđt và zalo vào 1 cột. Cột nhóm có thể viết là nhom, nhóm hoặc subgroup. Lưu file dạng CSV UTF-8.')
+      h('p', { class: 'muted' }, 'Cột liên hệ có thể đặt là zalo, sđt hoặc sdt. Cột nhóm có thể viết là nhom, nhóm hoặc subgroup. Lưu file dạng CSV UTF-8.')
     )
   )
 }
