@@ -11,6 +11,8 @@ import { createPersonalSection } from './personalAccounts.js'
 import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
 
+const IDLE_TIMEOUT_SEC = 15 * 60 // 15 phút (900 giây)
+
 const ERROR_PRESETS = [
   'Sai mật khẩu',
   'Bị khóa / 2FA',
@@ -27,7 +29,7 @@ function fmtIdleTimer(sec) {
   return `${mm}:${ss}`
 }
 
-// Cột tài khoản của tôi: 2 khung (Cá nhân & Chung) tự động đảo vị trí ưu tiên + chia tab theo type + tự dừng sau 5 phút không Done.
+// Cột tài khoản của tôi: 2 khung (Cá nhân & Chung) tự động đảo vị trí ưu tiên + chia tab theo type + tự dừng sau 15 phút không Done.
 export function mountAccountList(el) {
   const hasTabs = SHARED_TABS.length > 0
   let activeType = hasTabs ? SHARED_TABS[0].id : 'all'
@@ -83,7 +85,7 @@ export function mountAccountList(el) {
       idleBadge.textContent = ''
       return
     }
-    idleBadge.style.color = idleRemainingSec <= 60 ? '#dc2626' : '#283365'
+    idleBadge.style.color = idleRemainingSec <= 120 ? '#dc2626' : '#283365'
     idleBadge.textContent = `⏱ ${fmtIdleTimer(idleRemainingSec)}`
   }
 
@@ -145,7 +147,7 @@ export function mountAccountList(el) {
     if (!isActive) {
       count.textContent = '(Tạm dừng)'
       sharedList.replaceChildren(
-        h('p', { class: 'notice' }, 'Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá 5 phút không Done).'),
+        h('p', { class: 'notice' }, 'Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá 15 phút không Done).'),
       )
       return
     }
@@ -198,7 +200,7 @@ export function mountAccountList(el) {
             hasClickedStart = false
             idleRemainingSec = 0
             state = await stopSession().catch(() => state)
-            toast('Đã tự động dừng do quá 5 phút không có lượt Done nào.', 'err')
+            toast('Đã tự động dừng do quá 15 phút không có lượt Done nào.', 'err')
           } else if (check) {
             idleRemainingSec = Number(check.remaining_seconds || idleRemainingSec)
           }
@@ -217,7 +219,7 @@ export function mountAccountList(el) {
     render()
     try {
       hasClickedStart = true
-      idleRemainingSec = 300
+      idleRemainingSec = IDLE_TIMEOUT_SEC
       await rpc('start_vote_session', { p_code: getCode() }).catch(() => null)
       state = await startSession(activeType)
       error = ''
@@ -241,7 +243,7 @@ export function mountAccountList(el) {
       await rpc('stop_vote_session', { p_code: getCode(), p_reason: reason }).catch(() => null)
       state = await stopSession()
       if (reason === 'timeout') {
-        toast('Đã tự động dừng và trả tài khoản về kho chung do quá 5 phút không bấm Done.', 'err')
+        toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
       } else {
         toast('Đã dừng và trả tài khoản về kho chung', 'ok')
       }
@@ -258,7 +260,7 @@ export function mountAccountList(el) {
     render()
     try {
       state = await completeAccount(id, activeType)
-      idleRemainingSec = 300 // Reset đồng hồ đếm ngược 5 phút mỗi lần bấm Done thành công
+      idleRemainingSec = IDLE_TIMEOUT_SEC // Reset đồng hồ đếm ngược 15 phút mỗi lần bấm Done thành công
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
     } catch (e) {
       toast(e.message, 'err')
@@ -269,12 +271,12 @@ export function mountAccountList(el) {
 
   function openReportErrorDialog(item) {
     let selectedPreset = ERROR_PRESETS[0]
-    const noteLabel = h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm (tùy chọn):')
+    const noteLabel = h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm')
     const noteInput = h('input', {
       class: 'input',
       type: 'text',
       maxLength: 160,
-      placeholder: 'Nhập chi tiết lỗi (tùy chọn)…',
+      placeholder: 'Nhập chi tiết lỗi',
     })
 
     const chipButtons = ERROR_PRESETS.map((label) => {
@@ -356,7 +358,7 @@ export function mountAccountList(el) {
   const ticker = setInterval(() => {
     if (state?.personal_accounts?.length) render()
 
-    // Đếm ngược 5 phút tự dừng nếu không bấm Done
+    // Đếm ngược 15 phút tự dừng nếu không bấm Done
     if (hasClickedStart && state?.is_active && idleRemainingSec > 0) {
       idleRemainingSec -= 1
       updateIdleBadge(true)
