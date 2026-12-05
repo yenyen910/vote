@@ -37,3 +37,12 @@ export const completePersonalAccount = (personalId) =>
 
 export const deletePersonalAccount = (personalId) =>
   rpcAuthed('delete_personal_account', { p_personal_id: personalId })
+// Thêm vào file src/services/member.js (giữ nguyên các hàm hiện có)
+export function reportMailError(accountId, reason, type = null) {
+  return rpc('report_mail_error', {
+    p_code: getCode(),
+    p_account_id: accountId,
+    p_reason: reason || null,
+    p_type: type || null,
+  })
+}
