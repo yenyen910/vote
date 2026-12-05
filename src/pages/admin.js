@@ -5,33 +5,15 @@ import { renderAccountsTab } from '../components/admin/accountsTab.js'
 import { renderMembersTab } from '../components/admin/membersTab.js'
 import { renderSettingsTab } from '../components/admin/settingsTab.js'
 import { renderStormPanel } from '../components/admin/stormPanel.js'
-import { mountStormBanner } from '../components/stormBanner.js'
 import { toast } from '../components/toast.js'
 import { TEAM_UI } from '../config/constants.js'
 import { renderTeamsTab } from '../components/admin/teamsTab.js'
 import { renderSubgroupsTab } from '../components/subgroupsTab.js'
 import { renderReviewTab } from '../components/reviewTab.js'
 
-// Wrapper cho tab "Việc của tôi" của Admin có kèm Banner Bão Vote
-function renderAdminWorkTab(container, user) {
-  const stormMount = document.createElement('div')
-  container.appendChild(stormMount)
-
-  const memberMount = document.createElement('div')
-  container.appendChild(memberMount)
-
-  const stopStorm = mountStormBanner(stormMount)
-  const stopMember = renderMemberArea(memberMount, user)
-
-  return () => {
-    if (typeof stopStorm === 'function') stopStorm()
-    if (typeof stopMember === 'function') stopMember()
-  }
-}
-
-// Wrapper cho tab "Bão Vote"
+// Wrapper cho tab "Bão Vote" — trả về hàm cleanup để hủy realtime listener khi rời tab
 function renderStormTab(container, user) {
-  renderStormPanel(container, {
+  return renderStormPanel(container, {
     adminCode: user.code,
     onToast: (msg, type) => {
       const kind = type === 'error' ? 'err' : 'ok'
@@ -47,14 +29,14 @@ export function renderAdmin(root, user, onLogout) {
     { label: 'Cài đặt', onClick: () => tabs.open('settings') },
   ])
   const tabs = mountTabs(main, [
-    { id: 'work', label: 'Việc của tôi', render: renderAdminWorkTab },
+    { id: 'work', label: 'Việc của tôi', render: renderMemberArea },
     { id: 'accounts', label: 'Kho tài khoản', render: renderAccountsTab },
     ...(TEAM_UI ? [
       { id: 'teams', label: 'Quản lý Team', render: renderTeamsTab },
       { id: 'subgroups', label: 'Nhóm nhỏ & KPI', render: renderSubgroupsTab },
-      { id: 'review', label: '✓ Rà soát vote', render: renderReviewTab },
+      { id: 'review', label: 'Rà soát vote', render: renderReviewTab },
     ] : []),
-    { id: 'storm', label: '⚡ Bão Vote', render: renderStormTab },
+    { id: 'storm', label: ' Bão Vote', render: renderStormTab },
     { id: 'members', label: 'Thành viên', render: renderMembersTab, hidden: true },
     { id: 'settings', label: 'Cài đặt', render: renderSettingsTab, hidden: true },
   ], user)
