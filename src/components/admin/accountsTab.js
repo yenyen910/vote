@@ -1,5 +1,6 @@
 import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
+import { copyText } from '../../utils/clipboard.js'
 import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
 import { onBoardChanged } from '../../services/realtime.js'
 import { PAGE_SIZE, DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
@@ -10,6 +11,14 @@ import { tag, typeBadge } from '../badges.js'
 import { importAccountsFromFile } from './importAccounts.js'
 
 const MAX_DAILY_RUNS = 6
+
+function normalizeTotpSecret(input) {
+  const raw = String(input || '').trim()
+  if (!raw) return ''
+  const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
+  const candidate = match ? match[1] : raw
+  return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
+}
 
 function vnDateStr(offsetDays = 0) {
   const d = new Date(Date.now() + offsetDays * 86400000)
@@ -106,6 +115,7 @@ export function renderAccountsTab(el) {
       'Ngày thống kê',
       'Loại tài khoản',
       'Tài khoản (Identifier)',
+      'Key 2FA (Secret)',
       'Trạng thái hiện tại',
       'Lý do báo lỗi',
       'Người đang giữ acc',
@@ -131,6 +141,7 @@ export function renderAccountsTab(el) {
       const events = getDisplayEvents(a)
       const doneCount = doneRecordsOf(a).length
       const typeName = TYPES[a.type] || a.type || ''
+      const secret2fa = normalizeTotpSecret(a.totp_secret || '')
       const curState =
         a.state === 'off'
           ? (ACCOUNT_STATUS[a.status] || stateLabelMap.off)
@@ -144,6 +155,7 @@ export function renderAccountsTab(el) {
             fullDateLabel(f.date),
             typeName,
             a.identifier || '',
+            secret2fa,
             curState,
             errNote,
             holder,
@@ -170,6 +182,7 @@ export function renderAccountsTab(el) {
               fullDateLabel(f.date),
               typeName,
               a.identifier || '',
+              secret2fa,
               curState,
               errNote,
               holder,
@@ -244,7 +257,7 @@ export function renderAccountsTab(el) {
   const search = h('input', {
     type: 'search',
     class: 'input',
-    placeholder: 'Tìm identifier, người vote hoặc lỗi…',
+    placeholder: 'Tìm identifier, key 2FA, người vote hoặc lỗi…',
     style: 'min-width:200px;',
     oninput: () => { f.q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() },
   })
@@ -280,7 +293,7 @@ export function renderAccountsTab(el) {
     h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px;' },
       search, type, state, stormSelect, sortSelect,
       h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
-      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
+      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, totp_secret, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
     file, summary, box, more)
 
   renderDateBar()
@@ -329,6 +342,43 @@ export function renderAccountsTab(el) {
       rebuildStormFilterOptions()
       renderTable()
     } catch (e) { toast(e.message, 'err') }
+  }
+
+  function totpKeyCell(a) {
+    const secret = normalizeTotpSecret(a.totp_secret || '')
+    if (!secret) {
+      return h('span', { class: 'muted', style: 'font-size:12px;' }, 'Chưa có')
+    }
+
+    let shown = false
+    const valSpan = h('code', {
+      style: 'font-size:11px;background:#f1f5f9;padding:2px 6px;border-radius:4px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle;',
+      title: secret,
+    }, '••••••')
+
+    const toggleBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-ghost btn-xs',
+      style: 'font-size:11px;padding:1px 5px;',
+      onclick: () => {
+        shown = !shown
+        valSpan.textContent = shown ? secret : '••••••'
+        toggleBtn.textContent = shown ? 'Ẩn' : 'Hiện'
+      },
+    }, 'Hiện')
+
+    const cpBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-ghost btn-xs',
+      style: 'font-size:11px;padding:1px 5px;',
+      title: 'Copy Secret Key 2FA',
+      onclick: async () => {
+        const ok = await copyText(secret)
+        toast(ok ? 'Đã copy Secret 2FA' : 'Không copy được', ok ? 'ok' : 'err')
+      },
+    }, 'Copy')
+
+    return h('div', { style: 'display:inline-flex;align-items:center;gap:4px;' }, valSpan, toggleBtn, cpBtn)
   }
 
   function stateCell(a) {
@@ -515,13 +565,14 @@ export function renderAccountsTab(el) {
       if (f.state && a.state !== f.state) return false
       if (f.q) {
         const matchId = (a.identifier || '').toLowerCase().includes(f.q)
+        const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
         const matchHolder = (a.assigned_to || '').toLowerCase().includes(f.q)
         const matchErr = (a.error_reason || '').toLowerCase().includes(f.q)
         const matchReporter = (a.error_reporter_name || '').toLowerCase().includes(f.q)
         const matchRec = (a.records || []).some(
           (r) => (r.member_name || '').toLowerCase().includes(f.q) || (r.error_note || '').toLowerCase().includes(f.q),
         )
-        if (!matchId && !matchHolder && !matchErr && !matchReporter && !matchRec) return false
+        if (!matchId && !matchTotp && !matchHolder && !matchErr && !matchReporter && !matchRec) return false
       }
       if (f.storm) {
         const recs = doneRecordsOf(a)
@@ -566,10 +617,11 @@ export function renderAccountsTab(el) {
     more.hidden = list.length <= limit
 
     box.replaceChildren(h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, shown.map((a) => h('tr', {},
         h('td', {}, typeBadge(a.type)),
         h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
+        h('td', {}, totpKeyCell(a)),
         h('td', {}, stateCell(a)),
         h('td', {}, stormSummaryCell(a)),
         h('td', {}, progressCell(a)),
@@ -589,6 +641,13 @@ export function renderAccountsTab(el) {
     const typeSel = h('select', { class: 'input' }, ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v, selected: item?.type === v }, l)))
     const identifier = h('input', { class: 'input', value: item?.identifier ?? '', maxLength: 200 })
     const secret = h('input', { class: 'input', value: item?.secret_ref ?? '', autocomplete: 'off' })
+    const totpSecret = h('input', {
+      class: 'input',
+      style: 'font-family:monospace;',
+      placeholder: 'Ví dụ: JBSWY3DPEHPK3PXP hoặc otpauth://…',
+      value: item?.totp_secret ?? '',
+      autocomplete: 'off',
+    })
     const status = h('select', { class: 'input' }, ...Object.entries(ACCOUNT_STATUS).map(([v, l]) => h('option', { value: v, selected: (item?.status ?? 'available') === v }, l)))
     const hours = h('input', { class: 'input', type: 'number', min: 0, value: item?.cooldown_hours ?? defaultHours })
     const preset = (value, label) => h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { hours.value = value } }, label)
@@ -598,7 +657,15 @@ export function renderAccountsTab(el) {
     const save = h('button', {
       class: 'btn btn-primary',
       onclick: async () => {
-        const row = { type: typeSel.value, identifier: identifier.value.trim(), secret_ref: secret.value.trim(), status: status.value, cooldown_hours: String(hours.value) }
+        const cleanTotp = normalizeTotpSecret(totpSecret.value)
+        const row = {
+          type: typeSel.value,
+          identifier: identifier.value.trim(),
+          secret_ref: secret.value.trim(),
+          totp_secret: cleanTotp || null,
+          status: status.value,
+          cooldown_hours: String(hours.value),
+        }
         if (!row.identifier) return toast('Nhập identifier', 'err')
         if (!(Number(row.cooldown_hours) >= 0)) return toast('Chu kỳ không hợp lệ', 'err')
         if (markDone?.checked) row.mark_done = true
@@ -619,6 +686,7 @@ export function renderAccountsTab(el) {
       field('Loại', typeSel),
       field('Identifier (tên đăng nhập / email)', identifier),
       field('Mật khẩu / mã tham chiếu', secret, 'Member sẽ thấy và copy được phần này khi nhận tài khoản.'),
+      field('Key 2FA (Secret TOTP)', totpSecret, 'Tùy chọn: nếu có sẵn key cố định, member sẽ thấy mã 6 số tự động ở các lượt sau.'),
       field('Trạng thái', status, 'Khóa hoặc vô hiệu: không giao cho ai nữa (người đang giữ vẫn làm tiếp).'),
       field('Chu kỳ đếm ngược sau khi done', h('div', { class: 'inline' }, hours, h('span', {}, 'giờ'),
         preset(defaultHours, `${hoursText(defaultHours)} (mặc định)`), ...COOLDOWN_PRESETS.map((v) => preset(v, hoursText(v))))),
