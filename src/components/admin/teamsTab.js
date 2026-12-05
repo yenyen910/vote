@@ -13,6 +13,7 @@ import {
   adminDailyHistory,
   importTeamMembersCsv,
 } from '../../services/teams.js'
+import { onBoardChanged } from '../../services/realtime.js'
 import { confirmDialog } from '../dialog.js'
 import { voteKpi, summarizeVoteRows } from './voteReport.js'
 import { parseMembersCsv } from '../../utils/memberCsv.js'
@@ -837,8 +838,16 @@ export function renderTeamsTab(root) {
     }
   }
 
+  const unsubRealtime = onBoardChanged(
+    () => {
+      if (alive) load()
+    },
+    ['assignments', 'accounts', 'users', 'teams', 'subgroups', 'subgroup_daily_kpis']
+  )
+
   load()
   return () => {
     alive = false
+    unsubRealtime()
   }
 }
