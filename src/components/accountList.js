@@ -17,6 +17,7 @@ const ERROR_PRESETS = [
   'Vô hiệu hóa / Die',
   'Bắt xác minh SĐT',
   'Không đăng nhập được web',
+  'Khác',
 ]
 
 function fmtIdleTimer(sec) {
@@ -268,6 +269,7 @@ export function mountAccountList(el) {
 
   function openReportErrorDialog(item) {
     let selectedPreset = ERROR_PRESETS[0]
+    const noteLabel = h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm (tùy chọn):')
     const noteInput = h('input', {
       class: 'input',
       type: 'text',
@@ -287,6 +289,12 @@ export function mountAccountList(el) {
       return { label, btn }
     })
 
+    function syncNoteRequirement() {
+      const requireNote = selectedPreset === 'Khác' || !selectedPreset
+      noteLabel.textContent = requireNote ? 'Ghi chú thêm (bắt buộc):' : 'Ghi chú thêm (tùy chọn):'
+      noteInput.placeholder = requireNote ? 'Nhập chi tiết lỗi (bắt buộc)…' : 'Nhập chi tiết lỗi (tùy chọn)…'
+    }
+
     function syncChips() {
       for (const { label, btn } of chipButtons) {
         const active = selectedPreset === label
@@ -294,6 +302,7 @@ export function mountAccountList(el) {
           ? 'background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-weight:700;'
           : 'background:#f8fafc;color:#334155;border:1px solid #cbd5e1;'
       }
+      syncNoteRequirement()
     }
     syncChips()
 
@@ -303,7 +312,12 @@ export function mountAccountList(el) {
       style: 'background:#f59e0b;color:#fff;border:1px solid #d97706;font-weight:700;',
       onclick: async () => {
         const extra = noteInput.value.trim()
-        const finalReason = [selectedPreset, extra].filter(Boolean).join(' — ') || 'Lỗi mail'
+        if ((selectedPreset === 'Khác' || !selectedPreset) && !extra) {
+          toast('Vui lòng nhập ghi chú khi chọn "Khác"', 'err')
+          noteInput.focus()
+          return
+        }
+        const finalReason = [selectedPreset, extra].filter(Boolean).join(' — ')
         submitBtn.disabled = true
         busy.add(item.id)
         render()
@@ -331,7 +345,7 @@ export function mountAccountList(el) {
           h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Nguyên nhân lỗi:'),
           h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...chipButtons.map((c) => c.btn))),
         h('div', {},
-          h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm (tùy chọn):'),
+          noteLabel,
           noteInput)),
       [submitBtn],
     )
