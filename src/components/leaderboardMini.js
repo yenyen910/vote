@@ -1,6 +1,7 @@
 import { h } from '../utils/dom.js'
 import { poll } from '../utils/poll.js'
 import { getMini } from '../services/leaderboard.js'
+import { onBoardChanged } from '../services/realtime.js'
 import { POLL, EVENTS } from '../config/constants.js'
 import { rankList } from './rankList.js'
 
@@ -16,6 +17,11 @@ export function mountLeaderboardMini(el) {
 
   const stop = poll(el, load, POLL.mini)
   const onDone = () => load().catch(() => {})
+  const unsubRealtime = onBoardChanged(onDone, ['assignments', 'users'])
   document.addEventListener(EVENTS.DONE, onDone)
-  return () => { stop(); document.removeEventListener(EVENTS.DONE, onDone) }
+  return () => {
+    stop()
+    unsubRealtime()
+    document.removeEventListener(EVENTS.DONE, onDone)
+  }
 }
