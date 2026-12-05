@@ -49,9 +49,11 @@ function reporterNameOf(a, rec) {
   return (
     rec?.member_name ||
     rec?.reporter_name ||
+    rec?.user_name ||
     a?.error_reporter_name ||
     a?.reported_by_name ||
-    'Member'
+    a?.assigned_to ||
+    ''
   )
 }
 
@@ -345,7 +347,7 @@ export function renderAccountsTab(el) {
         h('small', {
           style: 'color:#b91c1c;font-weight:600;font-size:12px;',
           title: a.error_reported_at ? `Báo lúc ${formatTimeVN(a.error_reported_at)}` : '',
-        }, `⚠ ${a.error_reason} (${who})`),
+        }, `⚠ ${a.error_reason}${who ? ` (${who})` : ''}`),
       )
     }
     return tag(STATES.free, 'free')
@@ -403,10 +405,9 @@ export function renderAccountsTab(el) {
       if (rec) {
         const timeIso = rec.event_at || rec.completed_at || rec.checked_at
         if (isErrorRecord(rec)) {
-          const reason = rec.error_note || a.error_reason || 'Lỗi mail'
           const who = reporterNameOf(a, rec)
           return h('span', {
-            title: `Lần ${runNum}: ${who} • ${formatTimeVN(timeIso)} • ⚠ Lỗi mail: ${reason}`,
+            title: who || 'Chưa rõ người báo',
             style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;',
           }, `L${runNum} ⚠`)
         }
@@ -458,7 +459,7 @@ export function renderAccountsTab(el) {
           const who = reporterNameOf(a, rec)
           return h('tr', {},
             h('td', {}, h('strong', {}, `Lần ${runNum}`)),
-            h('td', {}, who),
+            h('td', {}, who || '—'),
             h('td', {}, formatTimeVN(timeIso)),
             h('td', {},
               h('span', {
