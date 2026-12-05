@@ -97,3 +97,5 @@ export const startVoteSession = () => rpcAuthed('start_vote_session')
 export const stopVoteSession = () => rpcAuthed('stop_vote_session')
 
 export const checkVoteSession = () => rpcAuthed('check_vote_session')
+// Tên team và subgroup để kiểm tra CSV trước khi nhập -> { teams: [...], subgroups: [{ team, subgroup }] }
+export const listSubgroupNames = () => rpcAuthed('admin_list_subgroup_names')
