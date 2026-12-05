@@ -3,12 +3,21 @@ import { poll } from '../utils/poll.js'
 import { countdownClock } from '../utils/time.js'
 import { rpc } from '../services/api.js'
 import { getCode } from '../services/session.js'
-import { getMyAccounts, startSession, stopSession, completeAccount } from '../services/member.js'
+import { getMyAccounts, startSession, stopSession, completeAccount, reportMailError } from '../services/member.js'
 import { onAccountsChanged } from '../services/realtime.js'
 import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
+import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
+
+const ERROR_PRESETS = [
+  'Sai mật khẩu',
+  'Bị khóa / 2FA',
+  'Vô hiệu hóa / Die',
+  'Bắt xác minh SĐT',
+  'Không đăng nhập được web',
+]
 
 function fmtIdleTimer(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -149,7 +158,13 @@ export function mountAccountList(el) {
     }
 
     count.textContent = `(${items.length}/${PER_MEMBER})`
-    const nodes = items.map((it) => accountCard(it, { busy: busy.has(it.id), onDone: done }))
+    const nodes = items.map((it) =>
+      accountCard(it, {
+        busy: busy.has(it.id),
+        onDone: done,
+        onReportError: openReportErrorDialog,
+      }),
+    )
     if (items.length < PER_MEMBER) {
       if (items.length > 0) {
         nodes.push(h('p', { class: 'notice' }, `Đang có ${items.length}/${PER_MEMBER} tài khoản. Kho acc tạm hết, tài khoản mới sẽ tự hiện khi có.`))
@@ -249,6 +264,77 @@ export function mountAccountList(el) {
     }
     busy.delete(id)
     render()
+  }
+
+  function openReportErrorDialog(item) {
+    let selectedPreset = ERROR_PRESETS[0]
+    const noteInput = h('input', {
+      class: 'input',
+      type: 'text',
+      maxLength: 160,
+      placeholder: 'Nhập chi tiết lỗi (tùy chọn)…',
+    })
+
+    const chipButtons = ERROR_PRESETS.map((label) => {
+      const btn = h('button', {
+        type: 'button',
+        class: 'btn btn-sm',
+        onclick: () => {
+          selectedPreset = selectedPreset === label ? '' : label
+          syncChips()
+        },
+      }, label)
+      return { label, btn }
+    })
+
+    function syncChips() {
+      for (const { label, btn } of chipButtons) {
+        const active = selectedPreset === label
+        btn.style.cssText = active
+          ? 'background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-weight:700;'
+          : 'background:#f8fafc;color:#334155;border:1px solid #cbd5e1;'
+      }
+    }
+    syncChips()
+
+    const submitBtn = h('button', {
+      type: 'button',
+      class: 'btn',
+      style: 'background:#f59e0b;color:#fff;border:1px solid #d97706;font-weight:700;',
+      onclick: async () => {
+        const extra = noteInput.value.trim()
+        const finalReason = [selectedPreset, extra].filter(Boolean).join(' — ') || 'Lỗi mail'
+        submitBtn.disabled = true
+        busy.add(item.id)
+        render()
+        try {
+          state = await reportMailError(item.id, finalReason, activeType)
+          d.close()
+          toast(`Đã báo lỗi mail ${item.identifier}`, 'ok')
+        } catch (e) {
+          toast(e.message, 'err')
+          submitBtn.disabled = false
+        } finally {
+          busy.delete(item.id)
+          render()
+        }
+      },
+    }, 'Báo lỗi')
+
+    const d = openDialog(
+      'Báo lỗi tài khoản Mail',
+      h('div', { class: 'form', style: 'display:flex;flex-direction:column;gap:12px;' },
+        h('div', {},
+          h('span', { class: 'muted', style: 'font-size:13px;' }, 'Mail: '),
+          h('strong', {}, item.identifier)),
+        h('div', {},
+          h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Nguyên nhân lỗi:'),
+          h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...chipButtons.map((c) => c.btn))),
+        h('div', {},
+          h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm (tùy chọn):'),
+          noteInput)),
+      [submitBtn],
+    )
   }
 
   render()
