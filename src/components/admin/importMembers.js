@@ -8,8 +8,8 @@ import { sendCodesFlow } from './sendCodes.js'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// Tiêu đề chuẩn của file CSV. Mỗi cột chấp nhận nhiều cách viết (không phân biệt hoa/thường, dấu, khoảng trắng).
-// sđt và zalo là MỘT cột: file có sđt hoặc zalo đều được, có cả hai thì lấy ô nào có giá trị.
+// Tiêu đề chuẩn của file CSV. Các cột bắt buộc: name, email, role, team, nhóm (subgroup).
+// Cột sđt / zalo không bắt buộc; nếu có thì sđt và zalo là MỘT cột (ưu tiên ô có giá trị).
 const HEADERS = {
   name: ['name'],
   zalo: ['sdt', 'zalo'],
@@ -18,19 +18,24 @@ const HEADERS = {
   team: ['team'],
   subgroup: ['nhom', 'subgroup'],
 }
-const MISSING_LABEL = { name: 'name', zalo: 'sđt', email: 'email', role: 'role', team: 'team', subgroup: 'nhóm' }
-const STANDARD_HEADER = 'name, sđt, email, role, team, nhóm'
+const OPTIONAL_COLS = new Set(['zalo'])
+const MISSING_LABEL = { name: 'name', zalo: 'sđt/zalo', email: 'email', role: 'role', team: 'team', subgroup: 'nhóm' }
+const STANDARD_HEADER = 'name, email, role, team, nhóm (tùy chọn thêm cột sđt hoặc zalo)'
 
 // Cột hiển thị ở bản xem trước (key là tên gửi lên server)
 const COLUMNS = [
-  { key: 'name', label: 'name' }, { key: 'zalo', label: 'sđt/zalo' }, { key: 'email', label: 'email' },
-  { key: 'role', label: 'role' }, { key: 'team', label: 'team' }, { key: 'subgroup', label: 'nhóm' },
+  { key: 'name', label: 'name' },
+  { key: 'zalo', label: 'sđt/zalo' },
+  { key: 'email', label: 'email' },
+  { key: 'role', label: 'role' },
+  { key: 'team', label: 'team' },
+  { key: 'subgroup', label: 'nhóm' },
 ]
 
 // "SĐT" -> "sdt", "Nhóm" -> "nhom"
 const simplify = (k) => k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[\s_-]+/g, '')
 
-// Đưa các dòng CSV về tên cột chuẩn. -> { rows, missing: ['sđt', 'nhóm', ...] }
+// Đưa các dòng CSV về tên cột chuẩn. Chỉ báo thiếu các cột bắt buộc (không bắt buộc zalo/sdt).
 export function normalizeMemberRows(records) {
   const present = {} // tên chuẩn -> các cột trong file thuộc nhóm đó
   for (const key of Object.keys(records[0] ?? {})) {
@@ -38,37 +43,46 @@ export function normalizeMemberRows(records) {
       if (names.includes(simplify(key))) (present[canon] = present[canon] || []).push(key)
     }
   }
-  const missing = Object.keys(HEADERS).filter((c) => !present[c]).map((c) => MISSING_LABEL[c])
+  const missing = Object.keys(HEADERS)
+    .filter((c) => !OPTIONAL_COLS.has(c) && !present[c])
+    .map((c) => MISSING_LABEL[c])
   const rows = records.map((r) =>
-    Object.fromEntries(Object.keys(HEADERS).map((c) => [c, (present[c] ?? []).map((k) => r[k]).find((v) => v) ?? ''])))
+    Object.fromEntries(
+      Object.keys(HEADERS).map((c) => [c, (present[c] ?? []).map((k) => r[k]).find((v) => v)?.trim() ?? ''])
+    )
+  )
   return { rows, missing }
 }
 
 // groups: { teams: [tên], subgroups: [{ team, subgroup }] } từ admin_list_subgroup_names.
-// groups = null (không tải được) thì bỏ qua bước đối chiếu tên, server vẫn kiểm tra khi lưu.
+// groups = null (không tải được) thì bỏ qua bước đối chiếu tên, admin_import_users vẫn kiểm tra khi lưu.
 export function validateMembers(records, existingEmails = [], groups = null) {
   const seen = new Set(existingEmails.map((e) => e.toLowerCase()))
   const teams = groups && new Set(groups.teams.map((t) => t.toLowerCase()))
   const subs = groups && new Set(groups.subgroups.map((s) => `${s.team}|${s.subgroup}`.toLowerCase()))
 
   return records.map((r, i) => {
+    const rawRole = (r.role || '').trim().toLowerCase()
+    const isReviewerFlag = ['1', 'true', 'yes', 'x'].includes(String(r.is_reviewer ?? '').trim().toLowerCase())
     const cells = {
       name: (r.name ?? '').trim(),
       zalo: (r.zalo ?? '').trim(),
       email: (r.email ?? '').trim(),
-      role: (r.role || 'member').trim().toLowerCase(),
+      role: rawRole || (isReviewerFlag ? 'reviewer' : 'member'),
       team: (r.team ?? '').trim(),
       subgroup: (r.subgroup ?? '').trim(),
+      ...(isReviewerFlag ? { is_reviewer: true } : {}),
     }
     const inTeam = cells.role !== 'admin' // admin không thuộc team/subgroup nên không kiểm tra
     let error = ''
     if (!cells.name) error = 'Thiếu tên'
-    else if (!['member', 'leader', 'admin'].includes(cells.role)) error = 'role phải là member, leader hoặc admin'
-    else if (cells.role === 'leader' && !cells.team) error = 'Leader bắt buộc phải điền cột team'
-    else if (inTeam && cells.team && teams && !teams.has(cells.team.toLowerCase())) error = `Không có team "${cells.team}"`
-    else if (inTeam && cells.subgroup && !cells.team) error = 'Có nhóm thì phải điền team'
+    else if (!['member', 'reviewer', 'leader', 'admin'].includes(cells.role)) {
+      error = 'Role không hợp lệ (chỉ nhận: member, reviewer, leader, admin)'
+    } else if (cells.role === 'leader' && !cells.team) error = 'Leader bắt buộc phải điền cột team'
+    else if (inTeam && cells.team && teams && !teams.has(cells.team.toLowerCase())) error = `Không tìm thấy team "${cells.team}"`
+    else if (inTeam && cells.subgroup && !cells.team) error = 'Có subgroup thì phải điền team'
     else if (inTeam && cells.subgroup && subs && !subs.has(`${cells.team}|${cells.subgroup}`.toLowerCase())) {
-      error = `Không có nhóm "${cells.subgroup}" trong team "${cells.team}"`
+      error = `Không tìm thấy subgroup "${cells.subgroup}" trong team "${cells.team}"`
     } else if (cells.email) {
       const key = cells.email.toLowerCase()
       if (!EMAIL.test(cells.email)) error = 'Email sai định dạng'
@@ -82,8 +96,8 @@ export function validateMembers(records, existingEmails = [], groups = null) {
 function showMissingColumns(missing) {
   openDialog('Thiếu cột trong file CSV', h('div', {},
     h('p', {}, `Thiếu cột: ${missing.join(', ')}`),
-    h('p', {}, `Tiêu đề chuẩn phải gồm: ${STANDARD_HEADER}`),
-    h('p', { class: 'muted' }, 'sđt và zalo là một, chỉ cần có một trong hai. Cột nhóm có thể viết là nhóm, nhom hoặc subgroup. Lưu file dạng CSV UTF-8.')))
+    h('p', {}, `Tiêu đề chuẩn: ${STANDARD_HEADER}`),
+    h('p', { class: 'muted' }, 'Cột sđt / zalo là tùy chọn; nếu dùng, chỉ cần có sđt hoặc zalo (cả hai thì lấy ô có giá trị). Cột nhóm có thể viết là nhóm, nhom hoặc subgroup. Lưu file dạng CSV UTF-8.')))
 }
 
 export async function importMembersFromFile(file, existingUsers, onDone) {
