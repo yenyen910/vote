@@ -23,6 +23,16 @@ export const stopSession = () => rpcAuthed('stop_session')
 export const completeAccount = async (accountId, type = 'all') =>
   attachNextAvailable(await rpcAuthed('complete_account', { p_account_id: accountId, p_type: type }), type)
 
+export const reportMailError = async (accountId, reason, type = 'all') =>
+  attachNextAvailable(
+    await rpcAuthed('report_mail_error', {
+      p_account_id: accountId,
+      p_reason: reason || null,
+      p_type: type || null,
+    }),
+    type,
+  )
+
 export const addPersonalAccount = ({ type = '', identifier = '', secretRef = '' }) =>
   rpcAuthed('add_personal_account', {
     p_mode: 'full',
@@ -37,12 +47,3 @@ export const completePersonalAccount = (personalId) =>
 
 export const deletePersonalAccount = (personalId) =>
   rpcAuthed('delete_personal_account', { p_personal_id: personalId })
-// Thêm vào file src/services/member.js (giữ nguyên các hàm hiện có)
-export function reportMailError(accountId, reason, type = null) {
-  return rpc('report_mail_error', {
-    p_code: getCode(),
-    p_account_id: accountId,
-    p_reason: reason || null,
-    p_type: type || null,
-  })
-}
