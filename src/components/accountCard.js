@@ -68,11 +68,11 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
   if (canReportError) {
     actions.push(
       h('button', {
-        class: 'btn btn-xs acc-report-err',
+        class: 'btn acc-report-err',
         type: 'button',
         disabled: busy,
         title: 'Báo lỗi mail này cho Admin và tạm khóa',
-        style: 'margin-left:auto;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-weight:600;',
+        style: 'margin-left:auto;background:#f59e0b;color:#ffffff;border:none;font-weight:600;',
         onclick: () => onReportError(item),
       }, '⚠ Lỗi'),
     )
