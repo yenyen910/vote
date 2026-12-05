@@ -3,6 +3,7 @@ import { downloadCsv } from '../../utils/csv.js'
 import { copyText } from '../../utils/clipboard.js'
 import { listUsers, deleteUser, updateUser, importUsers } from '../../services/admin.js'
 import { listTeams } from '../../services/teams.js'
+import { onBoardChanged } from '../../services/realtime.js'
 import { getCode } from '../../services/session.js'
 import { PAGE_SIZE, CSV_COLUMNS } from '../../config/constants.js'
 import { toast } from '../toast.js'
@@ -13,6 +14,7 @@ import { importMembersFromFile } from './importMembers.js'
 import { sendCodesFlow } from './sendCodes.js'
 
 export function renderMembersTab(el) {
+  let alive = true
   let users = [], teams = [], teamMap = {}, q = '', limit = PAGE_SIZE
   const selected = new Set()
 
@@ -59,6 +61,7 @@ export function renderMembersTab(el) {
   async function load() {
     try {
       const [uList, tList] = await Promise.all([listUsers(), listTeams().catch(() => [])])
+      if (!alive) return
       users = uList
       teams = tList
       teamMap = Object.fromEntries(teams.map((t) => [t.id, t.name]))
@@ -252,5 +255,13 @@ export function renderMembersTab(el) {
     ])
   }
 
+  const unsubRealtime = onBoardChanged(() => {
+    if (alive) load()
+  }, ['users', 'teams', 'subgroups'])
+
   load()
+  return () => {
+    alive = false
+    unsubRealtime()
+  }
 }
