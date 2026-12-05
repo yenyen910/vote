@@ -22,6 +22,7 @@ function ensureChannel() {
   if (sharedChannel) return
   sharedChannel = supabase
     .channel('board')
+    .on('broadcast', { event: 'board_changed' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'accounts' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'sync' }, ({ payload }) => notifyAll(payload))
     .subscribe()
