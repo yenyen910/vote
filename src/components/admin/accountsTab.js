@@ -592,6 +592,7 @@ export function renderAccountsTab(el) {
     const status = h('select', { class: 'input' }, ...Object.entries(ACCOUNT_STATUS).map(([v, l]) => h('option', { value: v, selected: (item?.status ?? 'available') === v }, l)))
     const hours = h('input', { class: 'input', type: 'number', min: 0, value: item?.cooldown_hours ?? defaultHours })
     const preset = (value, label) => h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { hours.value = value } }, label)
+    const markDone = item ? h('input', { type: 'checkbox' }) : null
     const reset = item?.state === 'cooldown' && h('input', { type: 'checkbox' })
 
     const save = h('button', {
@@ -600,7 +601,8 @@ export function renderAccountsTab(el) {
         const row = { type: typeSel.value, identifier: identifier.value.trim(), secret_ref: secret.value.trim(), status: status.value, cooldown_hours: String(hours.value) }
         if (!row.identifier) return toast('Nhập identifier', 'err')
         if (!(Number(row.cooldown_hours) >= 0)) return toast('Chu kỳ không hợp lệ', 'err')
-        if (reset?.checked) row.reset_cooldown = true
+        if (markDone?.checked) row.mark_done = true
+        if (reset?.checked && !markDone?.checked) row.reset_cooldown = true
         save.disabled = true
         try {
           if (item) await updateAccount(item.id, row)
@@ -620,6 +622,7 @@ export function renderAccountsTab(el) {
       field('Trạng thái', status, 'Khóa hoặc vô hiệu: không giao cho ai nữa (người đang giữ vẫn làm tiếp).'),
       field('Chu kỳ đếm ngược sau khi done', h('div', { class: 'inline' }, hours, h('span', {}, 'giờ'),
         preset(defaultHours, `${hoursText(defaultHours)} (mặc định)`), ...COOLDOWN_PRESETS.map((v) => preset(v, hoursText(v))))),
+      markDone ? h('label', { class: 'check' }, markDone, 'Xác nhận Done (bắt đầu cooldown)') : null,
       reset ? h('label', { class: 'check' }, reset, 'Bỏ đếm ngược, cho dùng lại ngay') : null), [save])
   }
 
