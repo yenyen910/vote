@@ -5,7 +5,7 @@ export function renderLogin(root, onSuccess) {
     <main class="login">
       <section class="login-brand">
         <h1>Chào mừng tham gia<br>đại hội "Cổ Đông"</h1>
-        <p>Sự có mặt của quý Cổ Đông là sự góp phần không nhỏ để kéo Mason Nguyễn gần với cup hơn! .</p>
+        <p>Sự có mặt của quý Cổ Đông là sự góp phần không nhỏ để kéo Mason Nguyễn gần với các giải thưởng hơn!</p>
       </section>
       <section class="login-form">
         <form id="login-form" novalidate>
