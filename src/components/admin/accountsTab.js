@@ -87,6 +87,7 @@ export function renderAccountsTab(el) {
       'Loại tài khoản',
       'Tài khoản (Identifier)',
       'Trạng thái hiện tại',
+      'Lý do báo lỗi',
       'Người đang giữ acc',
       'Tổng lượt Done trong ngày',
       'Lần thứ',
@@ -115,6 +116,7 @@ export function renderAccountsTab(el) {
           ? (ACCOUNT_STATUS[a.status] || stateLabelMap.off)
           : (stateLabelMap[a.state] || a.state || '')
       const holder = a.state === 'assigned' ? (a.assigned_to || '') : ''
+      const errNote = a.error_reason || ''
 
       if (!recs.length) {
         csvLines.push(
@@ -123,6 +125,7 @@ export function renderAccountsTab(el) {
             typeName,
             a.identifier || '',
             curState,
+            errNote,
             holder,
             0,
             0,
@@ -145,6 +148,7 @@ export function renderAccountsTab(el) {
               typeName,
               a.identifier || '',
               curState,
+              errNote,
               holder,
               doneCount,
               idx + 1,
@@ -215,7 +219,7 @@ export function renderAccountsTab(el) {
   const search = h('input', {
     type: 'search',
     class: 'input',
-    placeholder: 'Tìm identifier hoặc người vote…',
+    placeholder: 'Tìm identifier, người vote hoặc lỗi…',
     style: 'min-width:200px;',
     oninput: () => { f.q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() },
   })
@@ -309,7 +313,17 @@ export function renderAccountsTab(el) {
       t.dataset.until = a.available_at
       return t
     }
-    if (a.state === 'off') return tag(ACCOUNT_STATUS[a.status] ?? STATES.off, 'error')
+    if (a.state === 'off') {
+      const statusTag = tag(ACCOUNT_STATUS[a.status] ?? STATES.off, 'error')
+      if (!a.error_reason) return statusTag
+      return h('div', { style: 'display:flex;flex-direction:column;gap:3px;' },
+        statusTag,
+        h('small', {
+          style: 'color:#b45309;font-weight:600;font-size:12px;',
+          title: a.error_reported_at ? `Báo lúc ${formatTimeVN(a.error_reported_at)}` : '',
+        }, `⚠ ${a.error_reason}${a.error_reporter_name ? ` (${a.error_reporter_name})` : ''}`),
+      )
+    }
     return tag(STATES.free, 'free')
   }
 
@@ -434,8 +448,9 @@ export function renderAccountsTab(el) {
       if (f.q) {
         const matchId = (a.identifier || '').toLowerCase().includes(f.q)
         const matchHolder = (a.assigned_to || '').toLowerCase().includes(f.q)
+        const matchErr = (a.error_reason || '').toLowerCase().includes(f.q)
         const matchRec = (a.records || []).some((r) => (r.member_name || '').toLowerCase().includes(f.q))
-        if (!matchId && !matchHolder && !matchRec) return false
+        if (!matchId && !matchHolder && !matchErr && !matchRec) return false
       }
       if (f.storm) {
         const recs = a.records || []
