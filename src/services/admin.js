@@ -46,13 +46,14 @@ export const updateAccount = (id, row) => rpcAuthed('admin_update_account', { p_
 
 export const deleteAccount = (id) => rpcAuthed('admin_delete_account', { p_id: id })
 
-// -> { created: số dòng, errors: [{ identifier, error }] }
+// -> { created: số dòng thêm mới, updated: số dòng cập nhật, errors: [{ identifier, error }] }
 export async function importAccounts(rows) {
-  const out = { created: 0, errors: [] }
+  const out = { created: 0, updated: 0, errors: [] }
   for (const part of chunks(rows)) {
     const res = await rpcAuthed('admin_import_accounts', { p_rows: part })
-    out.created += res.created
-    out.errors.push(...res.errors)
+    out.created += Number(res?.created) || 0
+    out.updated += Number(res?.updated) || 0
+    out.errors.push(...(res?.errors || []))
   }
   return out
 }
@@ -97,5 +98,6 @@ export const startVoteSession = () => rpcAuthed('start_vote_session')
 export const stopVoteSession = () => rpcAuthed('stop_vote_session')
 
 export const checkVoteSession = () => rpcAuthed('check_vote_session')
+
 // Tên team và subgroup để kiểm tra CSV trước khi nhập -> { teams: [...], subgroups: [{ team, subgroup }] }
 export const listSubgroupNames = () => rpcAuthed('admin_list_subgroup_names')
