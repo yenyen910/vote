@@ -202,7 +202,7 @@ export function mountStormBanner(container) {
     () => {
       if (alive) refresh()
     },
-    ['settings', 'assignments', 'storm_windows']
+    ['settings', 'assignments', 'storm_events']
   )
 
   refresh()
