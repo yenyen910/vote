@@ -37,8 +37,26 @@ function formatTimeVN(iso) {
   }).format(new Date(iso))
 }
 
+function isErrorRecord(r) {
+  return r?.status === 'error'
+}
+
+function doneRecordsOf(a) {
+  return (a.records || []).filter((r) => !isErrorRecord(r))
+}
+
+function reporterNameOf(a, rec) {
+  return (
+    rec?.member_name ||
+    rec?.reporter_name ||
+    a?.error_reporter_name ||
+    a?.reported_by_name ||
+    'Member'
+  )
+}
+
 function maxStormMultiplier(a) {
-  const recs = a.records || []
+  const recs = doneRecordsOf(a)
   const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
   return Math.max(fromRecs, Number(a.last_storm_multiplier) || 1)
 }
@@ -95,7 +113,7 @@ export function renderAccountsTab(el) {
       'Giờ bấm Done',
       'Hệ số Bão',
       'Số bonus khung bão',
-      'Khung giờ Bão',
+      'Khung giờ Bão / Ghi chú lỗi',
     ]
 
     const stateLabelMap = {
@@ -108,8 +126,8 @@ export function renderAccountsTab(el) {
     const csvLines = [headers.map(csvCell).join(',')]
 
     for (const a of targetList) {
-      const recs = a.records || []
-      const doneCount = recs.length
+      const events = getDisplayEvents(a)
+      const doneCount = doneRecordsOf(a).length
       const typeName = TYPES[a.type] || a.type || ''
       const curState =
         a.state === 'off'
@@ -118,7 +136,7 @@ export function renderAccountsTab(el) {
       const holder = a.state === 'assigned' ? (a.assigned_to || '') : ''
       const errNote = a.error_reason || ''
 
-      if (!recs.length) {
+      if (!events.length) {
         csvLines.push(
           [
             fullDateLabel(f.date),
@@ -139,9 +157,12 @@ export function renderAccountsTab(el) {
             .join(',')
         )
       } else {
-        recs.forEach((rec, idx) => {
-          const mult = Number(rec.storm_multiplier) || 1
-          const bonus = mult > 1 ? mult - 1 : 0
+        events.forEach((rec, idx) => {
+          const isErr = isErrorRecord(rec)
+          const mult = isErr ? 0 : (Number(rec.storm_multiplier) || 1)
+          const bonus = !isErr && mult > 1 ? mult - 1 : 0
+          const timeIso = rec.event_at || rec.completed_at || rec.checked_at
+          const actorName = isErr ? reporterNameOf(a, rec) : (rec.member_name || '')
           csvLines.push(
             [
               fullDateLabel(f.date),
@@ -152,11 +173,13 @@ export function renderAccountsTab(el) {
               holder,
               doneCount,
               idx + 1,
-              rec.member_name || '',
-              formatTimeVN(rec.completed_at),
-              `x${mult}`,
+              actorName,
+              formatTimeVN(timeIso),
+              isErr ? '—' : `x${mult}`,
               bonus,
-              mult > 1 ? (rec.storm_window || 'Giờ Bão') : 'Giờ thường',
+              isErr
+                ? `Lỗi mail: ${rec.error_note || a.error_reason || 'Lỗi mail'}`
+                : (mult > 1 ? (rec.storm_window || 'Giờ Bão') : 'Giờ thường'),
             ]
               .map(csvCell)
               .join(',')
@@ -263,7 +286,7 @@ export function renderAccountsTab(el) {
   function rebuildStormFilterOptions() {
     const windowMap = new Map()
     for (const a of rows) {
-      for (const r of a.records || []) {
+      for (const r of doneRecordsOf(a)) {
         if ((Number(r.storm_multiplier) || 1) > 1 && r.storm_window) {
           const key = `${r.storm_window}|${r.storm_multiplier}`
           windowMap.set(key, (windowMap.get(key) || 0) + 1)
@@ -316,20 +339,20 @@ export function renderAccountsTab(el) {
     if (a.state === 'off') {
       const statusTag = tag(ACCOUNT_STATUS[a.status] ?? STATES.off, 'error')
       if (!a.error_reason) return statusTag
+      const who = reporterNameOf(a)
       return h('div', { style: 'display:flex;flex-direction:column;gap:3px;' },
         statusTag,
         h('small', {
-          style: 'color:#b45309;font-weight:600;font-size:12px;',
+          style: 'color:#b91c1c;font-weight:600;font-size:12px;',
           title: a.error_reported_at ? `Báo lúc ${formatTimeVN(a.error_reported_at)}` : '',
-        }, `⚠ ${a.error_reason}${a.error_reporter_name ? ` (${a.error_reporter_name})` : ''}`),
+        }, `⚠ ${a.error_reason} (${who})`),
       )
     }
     return tag(STATES.free, 'free')
   }
 
   function stormSummaryCell(a) {
-    const recs = a.records || []
-    const stormRecs = recs.filter((r) => (Number(r.storm_multiplier) || 1) > 1)
+    const stormRecs = doneRecordsOf(a).filter((r) => (Number(r.storm_multiplier) || 1) > 1)
     if (!stormRecs.length) {
       if ((Number(a.last_storm_multiplier) || 1) > 1 && a.last_storm_window) {
         return h('span', {
@@ -350,26 +373,53 @@ export function renderAccountsTab(el) {
     )
   }
 
+  function getDisplayEvents(a) {
+    const recs = [...(a.records || [])]
+    const hasErrInRecs = recs.some((r) => isErrorRecord(r))
+    if (!hasErrInRecs && a.error_reason && a.error_reported_at) {
+      const errDateVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(a.error_reported_at))
+      if (errDateVN === f.date) {
+        recs.push({
+          status: 'error',
+          member_name: reporterNameOf(a),
+          event_at: a.error_reported_at,
+          error_note: a.error_reason,
+        })
+      }
+    }
+    return recs
+  }
+
   function progressCell(a) {
-    const recs = a.records || []
+    const events = getDisplayEvents(a)
+    const doneCount = doneRecordsOf(a).length
     const isToday = f.date === vnDateStr(0)
     const isWorking = isToday && a.state === 'assigned'
-    const totalSlots = Math.max(MAX_DAILY_RUNS, recs.length + (isWorking ? 1 : 0))
+    const totalSlots = Math.max(MAX_DAILY_RUNS, events.length + (isWorking ? 1 : 0))
 
     const badges = Array.from({ length: totalSlots }, (_, idx) => {
-      const rec = recs[idx]
+      const rec = events[idx]
       const runNum = idx + 1
       if (rec) {
+        const timeIso = rec.event_at || rec.completed_at || rec.checked_at
+        if (isErrorRecord(rec)) {
+          const reason = rec.error_note || a.error_reason || 'Lỗi mail'
+          const who = reporterNameOf(a, rec)
+          return h('span', {
+            title: `Lần ${runNum}: ${who} • ${formatTimeVN(timeIso)} • ⚠ Lỗi mail: ${reason}`,
+            style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;',
+          }, `L${runNum} ⚠`)
+        }
         const mult = Number(rec.storm_multiplier) || 1
         const isStorm = mult > 1
         return h('span', {
-          title: `Lần ${runNum}: ${rec.member_name} • ${formatTimeVN(rec.completed_at)}${isStorm ? ` • ⚡ Bão x${mult} (${rec.storm_window || ''})` : ''}`,
+          title: `Lần ${runNum}: ${rec.member_name} • ${formatTimeVN(timeIso)}${isStorm ? ` • ⚡ Bão x${mult} (${rec.storm_window || ''})` : ''}`,
           style: isStorm
             ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;'
             : 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;',
         }, isStorm ? `L${runNum} ⚡x${mult}` : `L${runNum} ✓`)
       }
-      if (isWorking && idx === recs.length) {
+      if (isWorking && idx === events.length) {
         return h('span', {
           title: `Lần ${runNum}: Đang làm (${a.assigned_to})`,
           style: 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#fef9c3;color:#854d0e;',
@@ -387,20 +437,37 @@ export function renderAccountsTab(el) {
       onclick: () => openHistory(a),
     },
       ...badges,
-      h('span', { class: 'muted', style: 'font-size:12px;margin-left:4px;' }, `(${recs.length}/${MAX_DAILY_RUNS})`),
+      h('span', { class: 'muted', style: 'font-size:12px;margin-left:4px;' }, `(${doneCount}/${MAX_DAILY_RUNS})`),
     )
   }
 
   function openHistory(a) {
-    const recs = a.records || []
+    const events = getDisplayEvents(a)
+    const doneCount = doneRecordsOf(a).length
     const isToday = f.date === vnDateStr(0)
     const isWorking = isToday && a.state === 'assigned'
-    const totalSlots = Math.max(MAX_DAILY_RUNS, recs.length + (isWorking ? 1 : 0))
+    const totalSlots = Math.max(MAX_DAILY_RUNS, events.length + (isWorking ? 1 : 0))
 
     const tableRows = Array.from({ length: totalSlots }, (_, idx) => {
-      const rec = recs[idx]
+      const rec = events[idx]
       const runNum = idx + 1
       if (rec) {
+        const timeIso = rec.event_at || rec.completed_at || rec.checked_at
+        if (isErrorRecord(rec)) {
+          const reason = rec.error_note || a.error_reason || 'Lỗi đăng nhập mail'
+          const who = reporterNameOf(a, rec)
+          return h('tr', {},
+            h('td', {}, h('strong', {}, `Lần ${runNum}`)),
+            h('td', {}, who),
+            h('td', {}, formatTimeVN(timeIso)),
+            h('td', {},
+              h('span', {
+                style: 'background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;',
+              }, `⚠ Lỗi mail: ${reason}`),
+            ),
+          )
+        }
+
         const mult = Number(rec.storm_multiplier) || 1
         const stormCell = mult > 1
           ? h('span', { style: 'background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;font-weight:700;font-size:12px;' }, `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})`)
@@ -409,11 +476,11 @@ export function renderAccountsTab(el) {
         return h('tr', {},
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
           h('td', {}, rec.member_name),
-          h('td', {}, formatTimeVN(rec.completed_at)),
+          h('td', {}, formatTimeVN(timeIso)),
           h('td', {}, stormCell),
         )
       }
-      if (isWorking && idx === recs.length) {
+      if (isWorking && idx === events.length) {
         return h('tr', {},
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
           h('td', {}, tag(`Đang làm: ${a.assigned_to}`, 'assigned')),
@@ -430,7 +497,7 @@ export function renderAccountsTab(el) {
     })
 
     openDialog(
-      `Lịch sử ngày ${shortDateLabel(f.date)} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
+      `Lịch sử ngày ${shortDateLabel(f.date)} — ${a.identifier} (${doneCount}/${MAX_DAILY_RUNS})`,
       h('div', { class: 'table-wrap' },
         h('table', { class: 'table' },
           h('thead', {}, h('tr', {}, ...['Lần', 'Member thực hiện', 'Giờ bấm Done', 'Khung Bão / Hệ số'].map((t) => h('th', {}, t)))),
@@ -449,11 +516,14 @@ export function renderAccountsTab(el) {
         const matchId = (a.identifier || '').toLowerCase().includes(f.q)
         const matchHolder = (a.assigned_to || '').toLowerCase().includes(f.q)
         const matchErr = (a.error_reason || '').toLowerCase().includes(f.q)
-        const matchRec = (a.records || []).some((r) => (r.member_name || '').toLowerCase().includes(f.q))
-        if (!matchId && !matchHolder && !matchErr && !matchRec) return false
+        const matchReporter = (a.error_reporter_name || '').toLowerCase().includes(f.q)
+        const matchRec = (a.records || []).some(
+          (r) => (r.member_name || '').toLowerCase().includes(f.q) || (r.error_note || '').toLowerCase().includes(f.q),
+        )
+        if (!matchId && !matchHolder && !matchErr && !matchReporter && !matchRec) return false
       }
       if (f.storm) {
-        const recs = a.records || []
+        const recs = doneRecordsOf(a)
         const hasStormInDay = recs.some((r) => (Number(r.storm_multiplier) || 1) > 1)
         if (f.storm === 'any_storm' && !hasStormInDay) return false
         if (f.storm === 'normal_only' && (hasStormInDay || !recs.length)) return false
@@ -469,7 +539,7 @@ export function renderAccountsTab(el) {
       return [...filtered].sort((a, b) => maxStormMultiplier(b) - maxStormMultiplier(a))
     }
     if (f.sort === 'done_desc') {
-      return [...filtered].sort((a, b) => (b.records?.length || 0) - (a.records?.length || 0))
+      return [...filtered].sort((a, b) => doneRecordsOf(b).length - doneRecordsOf(a).length)
     }
     if (f.sort === 'cooldown_asc') {
       return [...filtered].sort((a, b) => {
@@ -485,9 +555,9 @@ export function renderAccountsTab(el) {
     const list = applyFilterAndSort(rows)
     const shown = list.slice(0, limit)
     const n = (s) => rows.filter((a) => a.state === s).length
-    const totalDoneToday = rows.reduce((sum, a) => sum + (a.records?.length || 0), 0)
+    const totalDoneToday = rows.reduce((sum, a) => sum + doneRecordsOf(a).length, 0)
     const totalStormVotesToday = rows.reduce(
-      (sum, a) => sum + (a.records || []).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
+      (sum, a) => sum + doneRecordsOf(a).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
       0,
     )
     summaryLeft.textContent = `Hiển thị ${list.length}/${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa).`
