@@ -18,6 +18,8 @@ import { confirmDialog } from '../dialog.js'
 import { voteKpi, summarizeVoteRows } from './voteReport.js'
 import { parseMembersCsv } from '../../utils/memberCsv.js'
 
+const TEAM_ROLES = new Set(['member', 'reviewer', 'leader'])
+
 export function renderTeamsTab(root) {
   let alive = true
   let viewSite = 'TEAMS' // 'ALL' | 'TEAMS' | 'ADMINS'
@@ -226,8 +228,8 @@ export function renderTeamsTab(root) {
     const breakdown = cachedStats?.teams_breakdown || []
     const statsMap = Object.fromEntries(breakdown.map((b) => [b.team_id, b]))
 
-    const totalMembers = cachedUsers.length
-    const unassignedCount = cachedUsers.filter((u) => !u.team_id).length
+    const totalMembers = cachedUsers.filter((u) => TEAM_ROLES.has(u.role)).length
+    const unassignedCount = cachedUsers.filter((u) => TEAM_ROLES.has(u.role) && !u.team_id).length
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
 
@@ -335,7 +337,7 @@ export function renderTeamsTab(root) {
       'div',
       { class: 'team-kpi-grid' },
       ...[
-        ['Tổng nhân sự (Leader + Member)', totalMembers],
+        ['Tổng nhân sự (Leader + Reviewer + Member)', totalMembers],
         ['Chưa phân team', unassignedCount],
       ].map(([label, val]) =>
         h(
@@ -353,9 +355,11 @@ export function renderTeamsTab(root) {
 
     const teamCards = showTeams
       ? cachedTeams.map((t) => {
-          const leaders = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'leader')
-          const memberCount = cachedUsers.filter((u) => u.team_id === t.id && u.role === 'member').length
-          const totalInTeam = leaders.length + memberCount
+          const teamUsers = cachedUsers.filter(
+            (u) => u.team_id === t.id && TEAM_ROLES.has(u.role)
+          )
+          const leaders = teamUsers.filter((u) => u.role === 'leader')
+          const totalInTeam = teamUsers.length
 
           const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
           const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
@@ -721,6 +725,7 @@ export function renderTeamsTab(root) {
         'select',
         { class: 'input', 'aria-label': `Vai trò của ${u.name}` },
         h('option', { value: 'member' }, 'Member'),
+        h('option', { value: 'reviewer' }, 'Reviewer'),
         h('option', { value: 'leader' }, 'Leader')
       )
       roleSelect.value = u.role
@@ -736,7 +741,13 @@ export function renderTeamsTab(root) {
             saveBtn.disabled = true
             try {
               await setMembership(u.id, teamSelect.value || null, roleSelect.value)
-              say(`Đã cập nhật ${u.name} → ${roleSelect.value === 'leader' ? 'Leader' : 'Member'}.`)
+              const roleLabel =
+                roleSelect.value === 'leader'
+                  ? 'Leader'
+                  : roleSelect.value === 'reviewer'
+                    ? 'Reviewer'
+                    : 'Member'
+              say(`Đã cập nhật ${u.name} → ${roleLabel}.`)
               await load()
             } catch (err) {
               say(err.message, true)
