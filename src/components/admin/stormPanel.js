@@ -1,6 +1,6 @@
 // src/components/stormBanner.js
 import { getStormStatus, getStormSchedule } from '../../services/storm.js'
-import { onBoardChanged } from '../services/realtime.js'
+import { onBoardChanged } from '../../services/realtime.js'
 
 function formatCountdown(ms) {
   if (ms <= 0) return '00:00:00'
