@@ -1,26 +1,4 @@
-// Khóa cổng truy cập: ưu tiên biến môi trường VITE_GATE_KEY trên Vercel, mặc định 'bangtin2026'
-const gateParams = new URLSearchParams(window.location.search)
 
-if (gateParams.get('key') === GATE_KEY) {
-  sessionStorage.setItem('board_gate_verified', '1')
-  // Xóa ngay ?key=... khỏi thanh địa chỉ trình duyệt
-  const cleanUrl = window.location.pathname + window.location.hash
-  window.history.replaceState({}, '', cleanUrl)
-}
-
-if (sessionStorage.getItem('board_gate_verified') !== '1') {
-  document.body.innerHTML = `
-    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#f8fafc;padding:24px;">
-      <div style="max-width:400px;background:#fff;padding:28px;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.08);text-align:center;">
-        <h2 style="margin:0 0 8px;color:#1e293b;font-size:18px;">Liên kết truy cập không hợp lệ</h2>
-        <p style="margin:0;color:#64748b;font-size:14px;line-height:1.5;">
-          Vui lòng mở trang thông qua nút truy cập trong email được cấp.
-        </p>
-      </div>
-    </div>
-  `
-  throw new Error('Access gate blocked')
-}
 
 import './styles/tokens.css'
 import './styles/base.css'
