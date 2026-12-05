@@ -4,10 +4,31 @@ import {
   adminCreateStormEvent,
   adminUpdateStormEvent,
   adminDeleteStormEvent,
-  calculateCapBonus,
-  fetchWeYoungCategoryStats,
 } from '../../services/storm.js'
 import { onBoardChanged } from '../../services/realtime.js'
+
+function calculateCapBonus(totalFreeVotes, nomineeCount, multiplier) {
+  const total = Number(totalFreeVotes)
+  const nominees = Number(nomineeCount)
+  const mult = Number(multiplier) || 3
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(nominees) || nominees <= 0) {
+    return null
+  }
+  const rate = mult === 5 ? 0.15 : 0.1
+  return Math.round((total / nominees) * rate)
+}
+
+async function fetchWeYoungCategoryStats() {
+  const apiUrl = import.meta.env.VITE_WEYOUNG_API_URL
+  if (!apiUrl) return null
+  const res = await fetch(apiUrl)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  const totalFreeVotes = Number(data?.totalFreeVotes ?? data?.total_free_votes ?? 0)
+  const nomineeCount = Number(data?.nomineeCount ?? data?.nominee_count ?? 0)
+  if (!totalFreeVotes || !nomineeCount) return null
+  return { totalFreeVotes, nomineeCount }
+}
 
 function formatTime(iso) {
   if (!iso) return '—'
