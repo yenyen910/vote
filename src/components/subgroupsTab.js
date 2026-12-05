@@ -1,5 +1,6 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
+import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 import { openDialog } from './dialog.js'
 
@@ -708,8 +709,16 @@ export function renderSubgroupsTab(container, user) {
     }
   }
 
+  const unsubRealtime = onBoardChanged(
+    () => {
+      if (alive) load()
+    },
+    ['subgroups', 'subgroup_daily_kpis', 'assignments', 'users', 'teams']
+  )
+
   load()
   return () => {
     alive = false
+    unsubRealtime()
   }
 }
