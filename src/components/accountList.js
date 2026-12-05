@@ -291,8 +291,8 @@ export function mountAccountList(el) {
 
     function syncNoteRequirement() {
       const requireNote = selectedPreset === 'Khác' || !selectedPreset
-      noteLabel.textContent = requireNote ? 'Ghi chú thêm (bắt buộc):' : 'Ghi chú thêm (tùy chọn):'
-      noteInput.placeholder = requireNote ? 'Nhập chi tiết lỗi (bắt buộc)…' : 'Nhập chi tiết lỗi (tùy chọn)…'
+      noteLabel.textContent = requireNote ? 'Ghi chú thêm (bắt buộc):' : 'Ghi chú thêm'
+      noteInput.placeholder = requireNote ? 'Nhập chi tiết lỗi (bắt buộc)…' : 'Nhập chi tiết lỗi'
     }
 
     function syncChips() {
