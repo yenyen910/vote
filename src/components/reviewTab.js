@@ -175,7 +175,9 @@ export function renderReviewTab(container, user) {
       toast(
         newStatus === 'verified'
           ? `Đã check: ${item.identifier}`
-          : `Đã đánh dấu "${note}": ${item.identifier}`,
+          : note === 'Sót vote'
+            ? `Đã đánh dấu "Sót vote" & đưa acc về sẵn sàng: ${item.identifier}`
+            : `Đã đánh dấu "${note}" (giữ nguyên cooldown): ${item.identifier}`,
         'ok'
       )
       await load()
@@ -193,6 +195,7 @@ export function renderReviewTab(container, user) {
     const tbody = h('tbody')
     for (const r of rows) {
       const doneTime = r.completed_at ? new Date(r.completed_at).toLocaleString('vi-VN') : ''
+      const isAlreadySot = r.check_status === 'missing' && (r.check_note || '').trim().toLowerCase() === 'sót vote'
       const badgeColor =
         r.check_status === 'verified'
           ? '#15803d'
@@ -235,10 +238,11 @@ export function renderReviewTab(container, user) {
           {
             type: 'button',
             class: 'btn',
-            title: 'Đánh dấu Sót vote / Vote cho người khác',
+            title: isAlreadySot ? 'Acc đã được chuyển về sẵn sàng do Sót vote' : 'Đánh dấu Sót vote / Vote cho người khác',
             'aria-label': 'Đánh dấu Sót vote / Vote cho người khác',
             style:
               'background:#dc2626; color:#fff; border-color:#dc2626; width:32px; height:32px; padding:0; display:inline-flex; align-items:center; justify-content:center; font-size:14px; font-weight:700;',
+            disabled: isAlreadySot,
             onclick: () => handleCheck(r, 'missing'),
           },
           '✕'
