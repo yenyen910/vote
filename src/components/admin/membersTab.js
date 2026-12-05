@@ -37,7 +37,7 @@ export function renderMembersTab(el) {
     h('div', { class: 'toolbar' },
       search,
       h('button', { class: 'btn btn-primary btn-plus', title: 'Thêm thành viên', 'aria-label': 'Thêm thành viên', onclick: openAdd }, '+'),
-      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, zalo, email, role, team', onclick: () => file.click() }, 'Import CSV'),
+      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, email, role, team, nhom (tùy chọn zalo/sđt/sdt)', onclick: () => file.click() }, 'Import CSV'),
       h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('thanh-vien.csv', users.map((u) => ({ ...u, team: teamMap[u.team_id] || '' })), [...CSV_COLUMNS.members, 'team', 'code']) }, 'Xuất kèm mã')),
     h('div', { class: 'toolbar' },
       h('span', { class: 'muted' }, 'Gửi mã qua email cho:'),
@@ -187,6 +187,7 @@ export function renderMembersTab(el) {
         field('Team', team, 'Leader bắt buộc chọn Team; Admin không thuộc Team.'),
         field('Zalo', zalo),
         field('Email', email),
+      ),
       [save]
     )
   }
