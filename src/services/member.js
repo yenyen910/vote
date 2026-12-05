@@ -20,8 +20,15 @@ export const startSession = async (type = 'all') =>
 
 export const stopSession = () => rpcAuthed('stop_session')
 
-export const completeAccount = async (accountId, type = 'all') =>
-  attachNextAvailable(await rpcAuthed('complete_account', { p_account_id: accountId, p_type: type }), type)
+export const completeAccount = async (accountId, type = 'all', totpSecret = null) =>
+  attachNextAvailable(
+    await rpcAuthed('complete_account', {
+      p_account_id: accountId,
+      p_type: type,
+      p_totp_secret: totpSecret || null,
+    }),
+    type,
+  )
 
 export const reportMailError = async (accountId, reason, type = 'all') =>
   attachNextAvailable(
