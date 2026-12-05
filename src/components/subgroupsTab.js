@@ -6,6 +6,7 @@ import { openDialog } from './dialog.js'
 
 export function renderSubgroupsTab(container, user) {
   let alive = true
+  let loadVersion = 0
   const isAdmin = user.role === 'admin'
   let teams = []
   let members = []
@@ -688,13 +689,14 @@ export function renderSubgroupsTab(container, user) {
   }
 
   async function load() {
+    const version = ++loadVersion
     try {
       const [teamList, userList, kpiRows] = await Promise.all([
         rpcAuthed('admin_list_teams_with_subgroups'),
         rpcAuthed('admin_list_users'),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
       ])
-      if (!alive) return
+      if (!alive || version !== loadVersion) return
       teams = teamList || []
       members = userList || []
       report = kpiRows || []
@@ -703,18 +705,15 @@ export function renderSubgroupsTab(container, user) {
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
       statusLine.className = 'notice'
     } catch (err) {
-      if (!alive) return
+      if (!alive || version !== loadVersion) return
       statusLine.textContent = err.message
       statusLine.className = 'notice notice-err'
     }
   }
 
-  const unsubRealtime = onBoardChanged(
-    () => {
-      if (alive) load()
-    },
-    ['subgroups', 'subgroup_daily_kpis', 'assignments', 'users', 'teams']
-  )
+  const unsubRealtime = onBoardChanged(() => {
+    if (alive) load()
+  })
 
   load()
   return () => {
