@@ -85,6 +85,11 @@ function renderStickyScheduleBar(schedule, expanded) {
 }
 
 export function mountStormBanner(container) {
+  // Chống render trùng nếu appShell đã mount banner ở trên cùng
+  if (document.querySelector('.storm-banner-shell') && !container.classList.contains('storm-banner-shell')) {
+    return () => {}
+  }
+
   let state = null
   let schedule = []
   let expanded = false
