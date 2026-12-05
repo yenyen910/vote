@@ -37,7 +37,7 @@ export function renderMembersTab(el) {
     h('div', { class: 'toolbar' },
       search,
       h('button', { class: 'btn btn-primary btn-plus', title: 'Thêm thành viên', 'aria-label': 'Thêm thành viên', onclick: openAdd }, '+'),
-      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, zalo, email, thread, role, team', onclick: () => file.click() }, 'Import CSV'),
+      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, zalo, email, role, team', onclick: () => file.click() }, 'Import CSV'),
       h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('thanh-vien.csv', users.map((u) => ({ ...u, team: teamMap[u.team_id] || '' })), [...CSV_COLUMNS.members, 'team', 'code']) }, 'Xuất kèm mã')),
     h('div', { class: 'toolbar' },
       h('span', { class: 'muted' }, 'Gửi mã qua email cho:'),
@@ -86,7 +86,7 @@ export function renderMembersTab(el) {
     const list = users.filter((u) => {
       if (!q) return true
       const tName = teamMap[u.team_id] || ''
-      return [u.name, u.email, u.code, u.thread, u.zalo, u.role, tName].some((v) => (v ?? '').toLowerCase().includes(q))
+      return [u.name, u.email, u.code, u.zalo, u.role, tName].some((v) => (v ?? '').toLowerCase().includes(q))
     })
     const shown = list.slice(0, limit)
     const adminCount = users.filter((u) => u.role === 'admin').length
@@ -101,7 +101,7 @@ export function renderMembersTab(el) {
       onchange: () => { shown.forEach((u) => (all.checked ? selected.add(u.id) : selected.delete(u.id))); renderTable() },
     })
     box.replaceChildren(h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, h('th', {}, all), ...['Tên', 'Vai trò', 'Team', 'Zalo', 'Email', 'Thread', 'Mã', 'Email mã', ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, h('th', {}, all), ...['Tên', 'Vai trò', 'Team', 'Zalo', 'Email', 'Mã', 'Email mã', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, shown.map((u) => h('tr', {},
         h('td', {}, h('input', { type: 'checkbox', checked: selected.has(u.id), 'aria-label': `Chọn ${u.name}`, onchange: (e) => (e.target.checked ? selected.add(u.id) : selected.delete(u.id)) })),
         h('td', {}, u.name),
@@ -109,7 +109,6 @@ export function renderMembersTab(el) {
         h('td', {}, teamMap[u.team_id] ? h('span', { class: 'team-tag' }, teamMap[u.team_id]) : h('span', { class: 'muted' }, '—')),
         h('td', {}, u.zalo ?? ''),
         h('td', {}, u.email ?? ''),
-        h('td', {}, u.thread ?? ''),
         h('td', {}, h('button', { class: 'code', title: 'Bấm để sao chép', onclick: async () => toast((await copyText(u.code)) ? 'Đã sao chép mã' : 'Không sao chép được') }, u.code)),
         h('td', {}, mailTag(u)),
         h('td', { class: 'row-actions' },
@@ -129,7 +128,6 @@ export function renderMembersTab(el) {
     const codeInput = h('input', { class: 'input', value: u.code ?? '', maxLength: 32, style: 'text-transform:uppercase;', disabled: isSelf })
     const zalo = h('input', { class: 'input', value: u.zalo ?? '' })
     const email = h('input', { class: 'input', type: 'email', value: u.email ?? '' })
-    const thread = h('input', { class: 'input', value: u.thread ?? '' })
     const role = h('select', { class: 'input', disabled: isSelf },
       h('option', { value: 'member', selected: u.role === 'member' }, 'Member'),
       h('option', { value: 'leader', selected: u.role === 'leader' }, 'Leader'),
@@ -163,7 +161,6 @@ export function renderMembersTab(el) {
             code: cleanCode,
             zalo: zalo.value,
             email: email.value,
-            thread: thread.value,
             role: role.value,
             team_id: role.value === 'admin' ? null : (team.value || null),
             is_active: u.is_active ?? true,
@@ -190,7 +187,6 @@ export function renderMembersTab(el) {
         field('Team', team, 'Leader bắt buộc chọn Team; Admin không thuộc Team.'),
         field('Zalo', zalo),
         field('Email', email),
-        field('Thread', thread)),
       [save]
     )
   }
@@ -199,7 +195,6 @@ export function renderMembersTab(el) {
     const name = h('input', { class: 'input', maxLength: 100 })
     const zalo = h('input', { class: 'input' })
     const email = h('input', { class: 'input', type: 'email' })
-    const thread = h('input', { class: 'input' })
     const role = h('select', { class: 'input' },
       h('option', { value: 'member' }, 'Member'),
       h('option', { value: 'leader' }, 'Leader'),
@@ -228,7 +223,6 @@ export function renderMembersTab(el) {
             name: name.value,
             zalo: zalo.value,
             email: email.value,
-            thread: thread.value,
             role: role.value,
             team_id: role.value === 'admin' ? null : (team.value || null),
           }])
@@ -243,8 +237,7 @@ export function renderMembersTab(el) {
       field('Vai trò', role),
       field('Team', team),
       field('Zalo', zalo),
-      field('Email', email),
-      field('Thread', thread)), [save])
+      field('Email', email)), [save])
   }
 
   function showNewCode(u) {
