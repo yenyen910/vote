@@ -481,6 +481,19 @@
 .storm-pill--active { background: #fee2e2; color: #991b1b; }
 .storm-pill--upcoming { background: #e0f2fe; color: #075985; }
 .storm-pill--ended { background: #e2e8f0; color: #475569; }
+.storm-banner-shell {
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.storm-banner-shell:empty {
+  display: none;
+  margin-bottom: 0;
+}
+
+.storm-banner-shell > * {
+  border-radius: 12px;
+}
 
 /* Tối ưu màn hình điện thoại */
 @media (max-width: 600px) {
