@@ -5,13 +5,17 @@ import { onBoardChanged } from '../services/realtime.js'
 import { POLL, EVENTS } from '../config/constants.js'
 import { rankList } from './rankList.js'
 
-// BXH nhỏ (trái): top 10 theo số tài khoản đã done
+// BXH nhỏ (trái): danh sách tiêu biểu (ẩn số vote)
 export function mountLeaderboardMini(el) {
   const body = h('div', {}, h('p', { class: 'muted' }, 'Đang tải…'))
-  el.append(h('h2', { class: 'col-title' }, 'Top Cổ Đông chăm chỉ tiêu biểu'), h('p', { class: 'hint' }, 'Theo số vote đã vote'), body)
+  el.append(
+    h('h2', { class: 'col-title' }, 'Top Cổ Đông chăm chỉ tiêu biểu'),
+    h('p', { class: 'hint' }, 'Danh sách tiêu biểu'),
+    body
+  )
 
   async function load() {
-    const rows = (await getMini()).map((r) => ({ name: r.name, value: r.done_count, is_me: r.is_me }))
+    const rows = (await getMini()).map((r) => ({ name: r.name, is_me: r.is_me }))
     body.replaceChildren(rows.length ? rankList(rows) : h('p', { class: 'muted' }, 'Chưa ai hoàn thành.'))
   }
 
