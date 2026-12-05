@@ -403,7 +403,7 @@ export function renderStormPanel(container, { adminCode, onToast }) {
     () => {
       if (alive) loadAndRender()
     },
-    ['settings', 'assignments', 'storm_windows']
+    ['settings', 'assignments', 'storm_events']
   )
 
   loadAndRender()
