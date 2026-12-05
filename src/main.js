@@ -1,5 +1,4 @@
 // Khóa cổng truy cập: ưu tiên biến môi trường VITE_GATE_KEY trên Vercel, mặc định 'bangtin2026'
-const GATE_KEY = import.meta.env.VITE_GATE_KEY || '20MSweyoung26'
 const gateParams = new URLSearchParams(window.location.search)
 
 if (gateParams.get('key') === GATE_KEY) {
