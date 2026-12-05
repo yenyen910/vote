@@ -6,12 +6,12 @@ import { getCode, clearCode } from './session.js'
 export async function rpc(fn, params = {}) {
   const { data, error } = await supabase.rpc(fn, params)
   if (error) {
+    console.error(`[RPC ${fn}]`, error)
     const key = Object.keys(ERRORS).find((k) => error.message.includes(k))
-    throw Object.assign(new Error(key ? ERRORS[key] : DEFAULT_ERROR), { key })
+    throw Object.assign(new Error(key ? ERRORS[key] : (error.message || DEFAULT_ERROR)), { key })
   }
   return data
 }
-
 // Tự gắn mã đăng nhập. Mã bị xóa/đổi -> đăng xuất.
 export async function rpcAuthed(fn, params = {}) {
   if (!getCode()) throw Object.assign(new Error('Chưa đăng nhập'), { key: 'NO_SESSION' })
