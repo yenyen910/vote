@@ -164,7 +164,7 @@ export function mountAccountList(el) {
     const nodes = items.map((it) =>
       accountCard(it, {
         busy: busy.has(it.id),
-        onDone: done,
+        onDone: (id, totpSecret) => done(id, totpSecret),
         onReportError: openReportErrorDialog,
       }),
     )
@@ -255,11 +255,11 @@ export function mountAccountList(el) {
     }
   }
 
-  async function done(id) {
+  async function done(id, totpSecret = null) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id, activeType)
+      state = await completeAccount(id, activeType, totpSecret)
       idleRemainingSec = IDLE_TIMEOUT_SEC // Reset đồng hồ đếm ngược 15 phút mỗi lần bấm Done thành công
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
     } catch (e) {
