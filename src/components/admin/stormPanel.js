@@ -201,7 +201,7 @@ export function renderStormPanel(container, { adminCode, onToast }) {
             <div class="storm-field">
               <label>2. Loại Bão Vote (Hệ số nhân)</label>
               <div class="storm-mult-group" id="stormMultGroup">
-                ${[2, 3, 4, 5]
+                ${[2, 3, 5]
                   .map(
                     (m) => `
                   <label class="storm-mult-pill">
