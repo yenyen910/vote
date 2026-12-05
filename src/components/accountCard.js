@@ -56,11 +56,14 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
   const isCooling = Boolean(cooldownText)
   const canReportError = item.type === 'gmail' && typeof onReportError === 'function' && !isCooling
 
+  const baseBtnStyle = 'height:38px;padding:0 16px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-size:14px;font-weight:600;border-radius:8px;'
+
   const actions = [
     h('button', {
       class: `btn ${isCooling ? 'btn-ghost' : 'btn-primary'} acc-done`,
       type: 'button',
       disabled: busy || isCooling,
+      style: `${baseBtnStyle}flex:1;`,
       onclick: () => !isCooling && onDone(item.id),
     }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
   ]
@@ -72,7 +75,7 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
         type: 'button',
         disabled: busy,
         title: 'Báo lỗi mail này cho Admin và tạm khóa',
-        style: 'margin-left:auto;background:#f59e0b;color:#ffffff;border:none;font-weight:600;',
+        style: `${baseBtnStyle}flex:0 0 auto;min-width:96px;background:#c83737;color:#ffffff;border:none;`,
         onclick: () => onReportError(item),
       }, '⚠ Lỗi'),
     )
@@ -92,5 +95,5 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
 
   return h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''}` },
     h('div', { class: 'acc-info' }, ...rows),
-    h('div', { class: 'acc-actions', style: 'display:flex;align-items:center;gap:8px;' }, ...actions))
+    h('div', { class: 'acc-actions', style: 'display:flex;align-items:stretch;gap:8px;width:100%;' }, ...actions))
 }
