@@ -1,40 +1,41 @@
 // src/components/stormBanner.js
-import { getStormStatus, getStormSchedule } from '../services/storm.js';
+import { getStormStatus, getStormSchedule } from '../services/storm.js'
+import { onBoardChanged } from '../services/realtime.js'
 
 function formatCountdown(ms) {
-  if (ms <= 0) return '00:00:00';
-  const totalSec = Math.floor(ms / 1000);
-  const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
-  const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
-  const s = String(totalSec % 60).padStart(2, '0');
-  return `${h}:${m}:${s}`;
+  if (ms <= 0) return '00:00:00'
+  const totalSec = Math.floor(ms / 1000)
+  const h = String(Math.floor(totalSec / 3600)).padStart(2, '0')
+  const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0')
+  const s = String(totalSec % 60).padStart(2, '0')
+  return `${h}:${m}:${s}`
 }
 
 function formatHour(iso) {
-  return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
 }
 
 function pickNearestSchedule(schedule) {
-  if (!schedule || !schedule.length) return null;
+  if (!schedule || !schedule.length) return null
   return (
     schedule.find((s) => s.status === 'active') ||
     schedule.find((s) => s.status === 'upcoming') ||
     schedule[schedule.length - 1]
-  );
+  )
 }
 
 function renderStickyScheduleBar(schedule, expanded) {
-  if (!schedule || !schedule.length) return '';
+  if (!schedule || !schedule.length) return ''
 
-  const nearest = pickNearestSchedule(schedule);
-  const otherCount = Math.max(0, schedule.length - 1);
+  const nearest = pickNearestSchedule(schedule)
+  const otherCount = Math.max(0, schedule.length - 1)
 
   const statusBadge =
     nearest.status === 'active'
       ? '<span class="storm-pill storm-pill--active">🔥 Đang chạy</span>'
       : nearest.status === 'upcoming'
       ? '<span class="storm-pill storm-pill--upcoming">⏰ Sắp tới</span>'
-      : '<span class="storm-pill storm-pill--ended">Đã kết thúc</span>';
+      : '<span class="storm-pill storm-pill--ended">Đã kết thúc</span>'
 
   const listHtml = expanded
     ? `
@@ -46,7 +47,7 @@ function renderStickyScheduleBar(schedule, expanded) {
                 ? '<span class="storm-pill storm-pill--active">🔥 Đang chạy</span>'
                 : item.status === 'upcoming'
                 ? '<span class="storm-pill storm-pill--upcoming">⏰ Sắp tới</span>'
-                : '<span class="storm-pill storm-pill--ended">Đã kết thúc</span>';
+                : '<span class="storm-pill storm-pill--ended">Đã kết thúc</span>'
             return `
               <div class="storm-sched-item ${item.id === nearest.id ? 'is-nearest' : ''}">
                 <span>🕒 <strong>${formatHour(item.start_at)} – ${formatHour(item.end_at)}</strong></span>
@@ -54,12 +55,12 @@ function renderStickyScheduleBar(schedule, expanded) {
                 <span class="muted">Đã vote: <strong>${Number(item.done_count || 0).toLocaleString('vi-VN')}</strong> lượt</span>
                 ${pill}
               </div>
-            `;
+            `
           })
           .join('')}
       </div>
     `
-    : '';
+    : ''
 
   return `
     <div class="storm-fixed-bar">
@@ -80,52 +81,54 @@ function renderStickyScheduleBar(schedule, expanded) {
       </div>
       ${listHtml}
     </div>
-  `;
+  `
 }
 
 export function mountStormBanner(container) {
-  let state = null;
-  let schedule = [];
-  let expanded = false;
-  let timerId = null;
+  let state = null
+  let schedule = []
+  let expanded = false
+  let timerId = null
+  let alive = true
 
   container.addEventListener('click', (e) => {
     if (e.target.closest('[data-toggle-sched]')) {
-      expanded = !expanded;
-      render();
+      expanded = !expanded
+      render()
     }
-  });
+  })
 
   async function refresh() {
     try {
       const [st, sched] = await Promise.all([
         getStormStatus(),
         getStormSchedule().catch(() => []),
-      ]);
-      state = st;
-      schedule = Array.isArray(sched) ? sched : [];
-      render();
+      ])
+      if (!alive) return
+      state = st
+      schedule = Array.isArray(sched) ? sched : []
+      render()
     } catch (err) {
-      console.error('Lỗi tải banner Bão Vote:', err);
+      console.error('Lỗi tải banner Bão Vote:', err)
     }
   }
 
   function render() {
-    if (!container) return;
+    if (!container) return
 
-    const fixedSchedHtml = renderStickyScheduleBar(schedule, expanded);
-    let activeAlertHtml = '';
+    const fixedSchedHtml = renderStickyScheduleBar(schedule, expanded)
+    let activeAlertHtml = ''
 
     if (state && state.phase !== 'none') {
-      const now = Date.now();
-      const startMs = new Date(state.start_at).getTime();
-      const endMs = new Date(state.end_at).getTime();
-      const firstHourEndMs = startMs + 3600 * 1000;
+      const now = Date.now()
+      const startMs = new Date(state.start_at).getTime()
+      const endMs = new Date(state.end_at).getTime()
+      const firstHourEndMs = startMs + 3600 * 1000
 
       if (state.phase === 'pre_storm') {
-        const remain = formatCountdown(startMs - now);
-        const isHard = state.freeze_mode === 'hard';
-        const isSoft = state.freeze_mode === 'soft';
+        const remain = formatCountdown(startMs - now)
+        const isHard = state.freeze_mode === 'hard'
+        const isSoft = state.freeze_mode === 'soft'
 
         activeAlertHtml = `
           <div class="storm-banner storm-banner--pre">
@@ -141,13 +144,13 @@ export function mountStormBanner(container) {
                 : `<p class="storm-banner-desc">Chuẩn bị sẵn sàng xả vote đồng loạt vào lúc <strong>${formatHour(state.start_at)}</strong>.</p>`
             }
           </div>
-        `;
+        `
       } else if (state.phase === 'active_bonus') {
-        const remain = formatCountdown(endMs - now);
-        const inFirstHour = now < firstHourEndMs;
+        const remain = formatCountdown(endMs - now)
+        const inFirstHour = now < firstHourEndMs
         const pct = state.max_base_votes
           ? Math.min(100, Math.round((state.storm_done_count / state.max_base_votes) * 100))
-          : null;
+          : null
 
         activeAlertHtml = `
           <div class="storm-banner storm-banner--active">
@@ -172,19 +175,19 @@ export function mountStormBanner(container) {
                 : ''
             }
           </div>
-        `;
+        `
       } else if (state.phase === 'active_capped') {
         activeAlertHtml = `
           <div class="storm-banner storm-banner--capped">
             <div class="storm-banner-title">✅ ĐÃ CHẠM GIỚI HẠN BÃO VOTE (100%)</div>
           </div>
-        `;
+        `
       }
     }
 
     if (!fixedSchedHtml && !activeAlertHtml) {
-      container.innerHTML = '';
-      return;
+      container.innerHTML = ''
+      return
     }
 
     container.innerHTML = `
@@ -192,16 +195,27 @@ export function mountStormBanner(container) {
         ${fixedSchedHtml}
         ${activeAlertHtml}
       </div>
-    `;
+    `
   }
 
-  refresh();
-  let tick = 0;
-  timerId = setInterval(() => {
-    tick += 1;
-    if (tick % 15 === 0) refresh();
-    else render();
-  }, 1000);
+  const unsubRealtime = onBoardChanged(
+    () => {
+      if (alive) refresh()
+    },
+    ['settings', 'assignments', 'storm_windows']
+  )
 
-  return () => clearInterval(timerId);
+  refresh()
+  let tick = 0
+  timerId = setInterval(() => {
+    tick += 1
+    if (tick % 15 === 0) refresh()
+    else render()
+  }, 1000)
+
+  return () => {
+    alive = false
+    clearInterval(timerId)
+    unsubRealtime()
+  }
 }
