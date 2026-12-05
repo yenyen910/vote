@@ -19,7 +19,7 @@ function copyBtn(value, what) {
 }
 
 // Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, và cá nhân đang đếm ngược
-export function accountCard(item, { busy, onDone, onDelete, cooldownText }) {
+export function accountCard(item, { busy, onDone, onReportError, onDelete, cooldownText }) {
   const isAlias = item.type === 'alias'
   const badge = item.type
     ? (isAlias ? h('span', { class: 'badge' }, 'Cá nhân') : typeBadge(item.type))
@@ -54,14 +54,29 @@ export function accountCard(item, { busy, onDone, onDelete, cooldownText }) {
   }
 
   const isCooling = Boolean(cooldownText)
+  const canReportError = item.type === 'gmail' && typeof onReportError === 'function' && !isCooling
+
   const actions = [
     h('button', {
-      class: `btn ${isCooling ? 'btn-ghost' : 'btn-done'} acc-done`,
+      class: `btn ${isCooling ? 'btn-ghost' : 'btn-primary'} acc-done`,
       type: 'button',
       disabled: busy || isCooling,
       onclick: () => !isCooling && onDone(item.id),
     }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
   ]
+
+  if (canReportError) {
+    actions.push(
+      h('button', {
+        class: 'btn btn-xs acc-report-err',
+        type: 'button',
+        disabled: busy,
+        title: 'Báo lỗi mail này cho Admin và tạm khóa',
+        style: 'margin-left:auto;background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-weight:600;',
+        onclick: () => onReportError(item),
+      }, '⚠ Lỗi'),
+    )
+  }
 
   if (onDelete) {
     actions.push(
@@ -77,5 +92,5 @@ export function accountCard(item, { busy, onDone, onDelete, cooldownText }) {
 
   return h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''}` },
     h('div', { class: 'acc-info' }, ...rows),
-    h('div', { class: 'acc-actions' }, ...actions))
+    h('div', { class: 'acc-actions', style: 'display:flex;align-items:center;gap:8px;' }, ...actions))
 }
