@@ -1,5 +1,6 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
+import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 
 const STATUS_LABELS = {
@@ -314,10 +315,18 @@ export function renderReviewTab(container, user) {
     }
   }
 
+  const unsubRealtime = onBoardChanged(
+    () => {
+      if (alive) load()
+    },
+    ['assignments', 'accounts', 'users', 'subgroups']
+  )
+
   load()
   const timer = setInterval(load, 30_000)
   return () => {
     alive = false
     clearInterval(timer)
+    unsubRealtime()
   }
 }
