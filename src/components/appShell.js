@@ -1,5 +1,6 @@
 import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
+import { mountStormBanner } from './stormBanner.js'
 
 const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Admin',
@@ -11,14 +12,21 @@ const ROLE_LABELS = {
 // Khung chung: thanh trên + vùng nội dung.
 // menu: [{ label, onClick }] là các mục hiện khi bấm vào tài khoản (luôn có thêm "Đăng xuất" ở cuối).
 export function renderShell(root, user, onLogout, menu = []) {
-  const main = h('main', { class: 'page' })
+  const stormHost = h('div', { class: 'storm-banner-shell' })
+  const main = h('main', { class: 'page' }, stormHost)
+  const stopStormBanner = mountStormBanner(stormHost)
+
+  const handleLogout = () => {
+    if (typeof stopStormBanner === 'function') stopStormBanner()
+    onLogout()
+  }
 
   const item = (label, fn, cls = '') =>
     h('button', { class: `menu-item ${cls}`, role: 'menuitem', onclick: () => { close(); fn() } }, label)
   const pop = h('div', { class: 'menu', role: 'menu', hidden: true },
     ...[...menu.map((m) => item(m.label, m.onClick)),
       menu.length ? h('hr', { class: 'menu-sep' }) : null,
-      item('Đăng xuất', onLogout, 'menu-danger')].filter(Boolean))
+      item('Đăng xuất', handleLogout, 'menu-danger')].filter(Boolean))
 
   const roleText = ROLE_LABELS[user.role] || (user.is_reviewer ? 'Rà soát vote' : 'Member')
   const groupTag = [user.team_name, user.subgroup_name].filter(Boolean).join(' • ')
@@ -43,5 +51,5 @@ export function renderShell(root, user, onLogout, menu = []) {
   }
 
   root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Đại hội Cổ Đông'), who), main)
-  return { main }
+  return { main, stopStormBanner }
 }
