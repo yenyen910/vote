@@ -1,5 +1,5 @@
 // src/components/stormBanner.js
-import { getStormStatus, getStormSchedule } from '../services/storm.js'
+import { getStormStatus, getStormSchedule } from '../../services/storm.js'
 import { onBoardChanged } from '../services/realtime.js'
 
 function formatCountdown(ms) {
