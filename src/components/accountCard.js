@@ -6,6 +6,14 @@ import { toast } from './toast.js'
 
 const MASK = '••••••'
 
+function normalizeSecretInput(val) {
+  const raw = String(val || '').trim()
+  if (!raw) return ''
+  const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
+  const candidate = match ? match[1] : raw
+  return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
+}
+
 function copyBtn(value, what) {
   const btn = h('button', {
     class: 'btn btn-outline btn-xs',
@@ -19,7 +27,7 @@ function copyBtn(value, what) {
   return btn
 }
 
-// Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, và cá nhân đang đếm ngược
+// Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, cá nhân đang đếm ngược + 2FA TOTP
 export function accountCard(item, { busy, onDone, onReportError, onDelete, cooldownText }) {
   const isAlias = item.type === 'alias'
   const badge = item.type
@@ -54,22 +62,43 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
     )
   }
 
-  // Khối 2FA thu gọn nằm ngay dưới hàng MK, căn lề phải
-  let expanded2FA = false
+  // --- Khối 2FA TOTP ---
+  const initialSecret = normalizeSecretInput(item.totp_secret || '')
+  const hasSavedSecret = Boolean(initialSecret)
+  let expanded2FA = hasSavedSecret
+  let isEditingSecret = !hasSavedSecret
+
   const secretInput = h('input', {
     class: 'input',
     type: 'text',
+    value: initialSecret,
     placeholder: 'Dán Secret 2FA (hoặc otpauth://)…',
     autocomplete: 'off',
     style: 'flex:1;min-width:0;height:30px;font-size:12px;font-family:monospace;padding:0 8px;',
   })
+
   const otpCodeEl = h('strong', {
     style: 'font-size:15px;letter-spacing:2px;font-variant-numeric:tabular-nums;font-family:monospace;',
   }, '------')
+
   const otpSecEl = h('span', {
     class: 'box-meta',
     style: 'font-size:12px;font-variant-numeric:tabular-nums;',
   }, '')
+
+  const refreshOtpBtn = h('button', {
+    class: 'btn btn-ghost btn-xs',
+    type: 'button',
+    title: 'Làm mới mã 2FA ngay',
+    style: 'padding:0 6px;font-size:13px;line-height:1;',
+    onclick: async () => {
+      await refreshOtp()
+      if (/^\d{6,}$/.test(otpCodeEl.textContent)) {
+        toast('Đã làm mới mã 2FA', 'ok')
+      }
+    },
+  }, '↻')
+
   const copyOtpBtn = h('button', {
     class: 'btn btn-outline btn-xs',
     type: 'button',
@@ -87,6 +116,7 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
       }
     },
   }, 'Copy')
+
   const clearOtpBtn = h('button', {
     class: 'btn btn-ghost btn-xs',
     type: 'button',
@@ -98,18 +128,40 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
     },
   }, 'Xóa')
 
+  const editKeyBtn = h('button', {
+    class: 'btn btn-ghost btn-xs',
+    type: 'button',
+    title: 'Sửa Secret Key 2FA',
+    style: 'font-size:11px;',
+    onclick: () => {
+      isEditingSecret = !isEditingSecret
+      inputRow.style.display = isEditingSecret ? 'flex' : 'none'
+      editKeyBtn.textContent = isEditingSecret ? 'Ẩn key' : 'Sửa key'
+      if (isEditingSecret) secretInput.focus()
+    },
+  }, isEditingSecret ? 'Ẩn key' : 'Sửa key')
+
+  const inputRow = h('div', {
+    style: `display:${isEditingSecret ? 'flex' : 'none'};align-items:center;gap:6px;`,
+  }, secretInput, clearOtpBtn)
+
   async function refreshOtp() {
     if (!expanded2FA) return
-    const raw = secretInput.value.trim()
-    if (!raw) {
+    const clean = normalizeSecretInput(secretInput.value)
+    if (!clean) {
       otpCodeEl.textContent = '------'
       otpSecEl.textContent = ''
       return
     }
     try {
-      const { code, remaining } = await generateTOTP(raw)
+      const { code, remaining } = await generateTOTP(clean)
       otpCodeEl.textContent = code
-      otpSecEl.textContent = code === '------' ? 'Key lỗi' : `(${remaining}s)`
+      if (code === '------') {
+        otpSecEl.textContent = 'Key lỗi'
+      } else {
+        otpSecEl.style.color = remaining <= 5 ? '#dc2626' : ''
+        otpSecEl.textContent = `(${remaining}s)`
+      }
     } catch {
       otpCodeEl.textContent = '------'
       otpSecEl.textContent = 'Lỗi'
@@ -117,15 +169,27 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
   }
 
   secretInput.addEventListener('input', refreshOtp)
-  const otpTimer = setInterval(refreshOtp, 1000)
+
+  let otpTimer = null
+  function stopOtpTimer() {
+    if (otpTimer) {
+      clearInterval(otpTimer)
+      otpTimer = null
+    }
+  }
+  function startOtpTimer() {
+    stopOtpTimer()
+    refreshOtp()
+    otpTimer = setInterval(refreshOtp, 1000)
+  }
 
   const panel2FA = h('div', {
-    style: 'display:none;flex-direction:column;gap:6px;margin-top:6px;padding:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;',
+    style: `display:${expanded2FA ? 'flex' : 'none'};flex-direction:column;gap:6px;margin-top:6px;padding:8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;`,
   },
-    h('div', { style: 'display:flex;align-items:center;gap:6px;' }, secretInput, clearOtpBtn),
+    inputRow,
     h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;' },
-      h('div', { style: 'display:flex;align-items:center;gap:6px;' }, otpCodeEl, otpSecEl),
-      copyOtpBtn,
+      h('div', { style: 'display:flex;align-items:center;gap:6px;' }, otpCodeEl, otpSecEl, refreshOtpBtn),
+      h('div', { style: 'display:flex;align-items:center;gap:4px;' }, editKeyBtn, copyOtpBtn),
     ),
   )
 
@@ -137,16 +201,28 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
       panel2FA.style.display = expanded2FA ? 'flex' : 'none'
       toggle2FABtn.textContent = expanded2FA ? '🔐 2FA ▴' : '🔐 2FA ▾'
       if (expanded2FA) {
-        refreshOtp()
-        secretInput.focus()
+        startOtpTimer()
+        if (isEditingSecret && !secretInput.value.trim()) secretInput.focus()
+      } else {
+        stopOtpTimer()
       }
     },
-  }, '🔐 2FA ▾')
+  }, expanded2FA ? '🔐 2FA ▴' : '🔐 2FA ▾')
 
   rows.push(
     h('div', { class: 'line', style: 'justify-content:flex-end;' }, toggle2FABtn),
     panel2FA,
   )
+
+  if (expanded2FA) {
+    startOtpTimer()
+  }
+
+  function getValidSecretToSave() {
+    const clean = normalizeSecretInput(secretInput.value)
+    if (!clean || otpCodeEl.textContent === '------') return null
+    return clean
+  }
 
   const isCooling = Boolean(cooldownText)
   const canReportError = item.type === 'gmail' && typeof onReportError === 'function' && !isCooling
@@ -160,8 +236,10 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
       disabled: busy || isCooling,
       style: `${baseBtnStyle}flex:1;`,
       onclick: () => {
-        clearInterval(otpTimer)
-        if (!isCooling) onDone(item.id)
+        stopOtpTimer()
+        if (!isCooling) {
+          onDone(item.id, getValidSecretToSave())
+        }
       },
     }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
   ]
@@ -175,7 +253,7 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
         title: 'Báo lỗi mail này cho Admin và tạm khóa',
         style: `${baseBtnStyle}flex:0 0 auto;min-width:96px;background:#c83737;color:#ffffff;border:none;`,
         onclick: () => {
-          clearInterval(otpTimer)
+          stopOtpTimer()
           onReportError(item)
         },
       }, '⚠ Lỗi'),
@@ -190,7 +268,7 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
         disabled: busy,
         title: 'Xóa mục cá nhân này',
         onclick: () => {
-          clearInterval(otpTimer)
+          stopOtpTimer()
           onDelete(item.id)
         },
       }, 'Xóa'),
