@@ -24,6 +24,7 @@ export function renderTeamsTab(root) {
   let alive = true
   let viewSite = 'TEAMS' // 'ALL' | 'TEAMS' | 'ADMINS'
   let selectedTeamFilter = 'ALL'
+  let selectedSubgroupFilter = 'ALL'
   const expandedTeamHistory = new Set()
   const expandedAdminHistory = new Set()
   let searchQuery = ''
@@ -55,6 +56,16 @@ export function renderTeamsTab(root) {
     if (!isoDate) return '—'
     const [y, m, d] = String(isoDate).split('-')
     return d && m && y ? `${d}/${m}/${y}` : isoDate
+  }
+
+  function getUserSubgroup(u) {
+    return String(u.subgroup_name || u.subgroup || '').trim()
+  }
+
+  function getUserDoneKpi(u) {
+    const done = Number(u.done_count ?? u.done ?? 0) || 0
+    const kpi = Number(u.kpi_target ?? u.kpi ?? 0) || 0
+    return { done, kpi }
   }
 
   function buildMetricBox(title, row, fallbackBase, extraHeaderNode = null) {
@@ -406,7 +417,10 @@ export function renderTeamsTab(root) {
                 delBtn.disabled = true
                 try {
                   await deleteTeam(t.id)
-                  if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
+                  if (selectedTeamFilter === t.id) {
+                    selectedTeamFilter = 'ALL'
+                    selectedSubgroupFilter = 'ALL'
+                  }
                   say(`Đã xóa ${t.name}.`)
                   await load()
                 } catch (err) {
@@ -436,6 +450,7 @@ export function renderTeamsTab(root) {
               }`,
               onclick: () => {
                 selectedTeamFilter = isSelected ? 'ALL' : t.id
+                selectedSubgroupFilter = 'ALL'
                 renderDashboard()
                 renderAssignmentTable()
               },
@@ -641,6 +656,25 @@ export function renderTeamsTab(root) {
 
   function renderAssignmentTable() {
     const q = searchQuery.trim().toLowerCase()
+
+    const usersInSelectedTeam = cachedUsers.filter((u) => {
+      if (selectedTeamFilter === 'UNASSIGNED') return !u.team_id
+      if (selectedTeamFilter !== 'ALL') return u.team_id === selectedTeamFilter
+      return true
+    })
+
+    const availableSubgroups = [
+      ...new Set(usersInSelectedTeam.map(getUserSubgroup).filter(Boolean)),
+    ].sort((a, b) => a.localeCompare(b, 'vi'))
+
+    if (selectedSubgroupFilter !== 'ALL') {
+      const stillExists =
+        selectedSubgroupFilter === 'NONE'
+          ? usersInSelectedTeam.some((u) => !getUserSubgroup(u))
+          : availableSubgroups.includes(selectedSubgroupFilter)
+      if (!stillExists) selectedSubgroupFilter = 'ALL'
+    }
+
     const filteredUsers = cachedUsers.filter((u) => {
       if (selectedTeamFilter === 'UNASSIGNED' && u.team_id) return false
       if (
@@ -650,22 +684,85 @@ export function renderTeamsTab(root) {
       ) {
         return false
       }
+
+      const sg = getUserSubgroup(u)
+      if (selectedSubgroupFilter === 'NONE' && sg) return false
+      if (
+        selectedSubgroupFilter !== 'ALL' &&
+        selectedSubgroupFilter !== 'NONE' &&
+        sg !== selectedSubgroupFilter
+      ) {
+        return false
+      }
+
       if (q) {
-        const hay = `${u.name || ''} ${u.code || ''} ${u.zalo || ''}`.toLowerCase()
+        const hay = `${u.name || ''} ${u.code || ''} ${u.phone || u.sdt || ''} ${u.zalo || ''} ${sg}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
 
-    const filterPills = h(
+    const unassignedSubgroupCount = usersInSelectedTeam.filter((u) => !getUserSubgroup(u)).length
+
+    const subgroupFilterPills =
+      availableSubgroups.length || unassignedSubgroupCount
+        ? h(
+            'div',
+            { class: 'team-filter-bar', style: 'margin-bottom:8px;' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: `team-pill ${selectedSubgroupFilter === 'ALL' ? 'active' : ''}`,
+                onclick: () => {
+                  selectedSubgroupFilter = 'ALL'
+                  renderAssignmentTable()
+                },
+              },
+              `Tất cả nhóm nhỏ (${usersInSelectedTeam.length})`
+            ),
+            ...availableSubgroups.map((sg) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: `team-pill ${selectedSubgroupFilter === sg ? 'active' : ''}`,
+                  onclick: () => {
+                    selectedSubgroupFilter = sg
+                    renderAssignmentTable()
+                  },
+                },
+                `${sg} (${usersInSelectedTeam.filter((u) => getUserSubgroup(u) === sg).length})`
+              )
+            ),
+            unassignedSubgroupCount
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: `team-pill ${selectedSubgroupFilter === 'NONE' ? 'active' : ''}`,
+                    onclick: () => {
+                      selectedSubgroupFilter = 'NONE'
+                      renderAssignmentTable()
+                    },
+                  },
+                  `Chưa có nhóm nhỏ (${unassignedSubgroupCount})`
+                )
+              : null
+          )
+        : null
+
+    const teamFilterPills = h(
       'div',
       { class: 'team-filter-bar' },
       h(
         'button',
         {
+          type: 'button',
           class: `team-pill ${selectedTeamFilter === 'ALL' ? 'active' : ''}`,
           onclick: () => {
             selectedTeamFilter = 'ALL'
+            selectedSubgroupFilter = 'ALL'
             renderDashboard()
             renderAssignmentTable()
           },
@@ -675,9 +772,11 @@ export function renderTeamsTab(root) {
       h(
         'button',
         {
+          type: 'button',
           class: `team-pill ${selectedTeamFilter === 'UNASSIGNED' ? 'active' : ''}`,
           onclick: () => {
             selectedTeamFilter = 'UNASSIGNED'
+            selectedSubgroupFilter = 'ALL'
             renderDashboard()
             renderAssignmentTable()
           },
@@ -688,9 +787,11 @@ export function renderTeamsTab(root) {
         h(
           'button',
           {
+            type: 'button',
             class: `team-pill ${selectedTeamFilter === t.id ? 'active' : ''}`,
             onclick: () => {
               selectedTeamFilter = t.id
+              selectedSubgroupFilter = 'ALL'
               renderDashboard()
               renderAssignmentTable()
             },
@@ -703,7 +804,7 @@ export function renderTeamsTab(root) {
     const searchInput = h('input', {
       class: 'input',
       type: 'search',
-      placeholder: 'Tìm tên, mã code hoặc Zalo…',
+      placeholder: 'Tìm tên, mã code, SĐT hoặc nhóm nhỏ…',
       value: searchQuery,
       oninput: (e) => {
         searchQuery = e.target.value
@@ -713,6 +814,10 @@ export function renderTeamsTab(root) {
 
     const tbody = h('tbody')
     for (const u of filteredUsers) {
+      const sg = getUserSubgroup(u)
+      const { done, kpi } = getUserDoneKpi(u)
+      const pct = kpi > 0 ? Math.min(100, Math.round((done / kpi) * 100)) : 0
+
       const teamSelect = h(
         'select',
         { class: 'input', 'aria-label': `Team của ${u.name}` },
@@ -733,6 +838,7 @@ export function renderTeamsTab(root) {
       const saveBtn = h(
         'button',
         {
+          type: 'button',
           class: 'btn',
           onclick: async () => {
             if (roleSelect.value === 'leader' && !teamSelect.value) {
@@ -767,7 +873,22 @@ export function renderTeamsTab(root) {
             'td',
             {},
             h('strong', {}, u.name),
-            u.code ? h('div', { style: 'font-size:0.78rem;color:#64748b;' }, u.code) : ''
+            u.code ? h('div', { style: 'font-size:0.78rem;color:#64748b;' }, u.code) : '',
+            sg ? h('div', { style: 'font-size:0.75rem;color:#475569;' }, `Nhóm: ${sg}`) : ''
+          ),
+          h(
+            'td',
+            {},
+            h(
+              'div',
+              { style: 'font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;' },
+              `${done.toLocaleString('vi-VN')} / ${kpi.toLocaleString('vi-VN')}`
+            ),
+            h(
+              'div',
+              { style: 'font-size:0.75rem;color:#64748b;font-variant-numeric:tabular-nums;' },
+              kpi > 0 ? `${pct}%` : 'Chưa đặt KPI'
+            )
           ),
           h('td', {}, teamSelect),
           h('td', {}, roleSelect),
@@ -783,10 +904,11 @@ export function renderTeamsTab(root) {
         h(
           'div',
           { class: 'team-dash-header', style: 'flex-wrap:wrap;gap:8px;' },
-          h('h3', {}, `Phân bổ nhân sự (${filteredUsers.length} hiển thị)`),
+          h('h3', {}, `Phân công Nhóm nhỏ & Role (${filteredUsers.length} hiển thị)`),
           searchInput
         ),
-        filterPills,
+        subgroupFilterPills,
+        teamFilterPills,
         h(
           'div',
           { class: 'table-wrap' },
@@ -796,7 +918,13 @@ export function renderTeamsTab(root) {
             h(
               'thead',
               {},
-              h('tr', {}, ...['Nhân sự', 'Team', 'Vai trò', 'Thao tác'].map((t) => h('th', {}, t)))
+              h(
+                'tr',
+                {},
+                ...['Nhân sự', 'Done / KPI', 'Team', 'Vai trò', 'Thao tác'].map((t) =>
+                  h('th', {}, t)
+                )
+              )
             ),
             tbody
           )
