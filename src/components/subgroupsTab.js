@@ -868,7 +868,7 @@ export function renderSubgroupsTab(container, user) {
         rpcAuthed('admin_list_teams_with_subgroups'),
         rpcAuthed('admin_list_users'),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
-        rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }).catch(() => []),
+        rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }),
       ])
       if (!alive || version !== loadVersion) return
       teams = teamList || []
