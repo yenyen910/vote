@@ -1,5 +1,5 @@
 // scripts/sync-weyoung.mjs
-const SUPABASE_URL = process.env.SUPABASE_URL
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
 
 // Điền đủ 3 awardId (26: WeYoung Artist, 27: Best Fandom Forever, 28: Best FanMeeting Of The Year)
