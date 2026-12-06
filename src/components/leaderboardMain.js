@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { h } from '../utils/dom.js'
-import './weyoungBoard.css'
+import '../styles/weyoungBoard.css'
 
 const sb = createClient(
   import.meta.env.VITE_SUPABASE_URL,
