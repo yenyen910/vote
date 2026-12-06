@@ -29,7 +29,6 @@ function fmtIdleTimer(sec) {
   return `${mm}:${ss}`
 }
 
-// Cột tài khoản của tôi: 2 khung (Cá nhân & Chung) tự động đảo vị trí ưu tiên + chia tab theo type + tự dừng sau 15 phút không Done.
 export function mountAccountList(el) {
   const hasTabs = SHARED_TABS.length > 0
   let activeType = hasTabs ? SHARED_TABS[0].id : 'all'
@@ -62,7 +61,9 @@ export function mountAccountList(el) {
   let error = ''
   let jitter
   let toggling = false
-  let hasClickedStart = false // Bắt buộc người dùng tự click "Bắt đầu" sau khi login
+  let loading = false
+  let stoppingByTimeout = false
+  let hasClickedStart = false
   let initialized = false
   let prevHasReadyPersonal = null
   let idleRemainingSec = 0
@@ -187,41 +188,61 @@ export function mountAccountList(el) {
   }
 
   async function load() {
+    if (loading) return
+    loading = true
     try {
-      // Lần đầu vừa vào trang: đảm bảo dừng phiên cũ (nếu trước đó thoát ngang mà chưa bấm Dừng)
       if (!initialized) {
         initialized = true
-        state = await stopSession().catch(() => getMyAccounts(activeType))
-      } else {
         state = await getMyAccounts(activeType)
+      } else {
+        const nextAccountsState = await getMyAccounts(activeType)
+        state = {
+          ...(state || {}),
+          ...(nextAccountsState || {}),
+          is_active: hasClickedStart
+            ? (typeof nextAccountsState?.is_active === 'boolean' ? nextAccountsState.is_active : true)
+            : false,
+        }
+
         if (hasClickedStart) {
           const check = await rpc('check_vote_session', { p_code: getCode() }).catch(() => null)
-          if (check && !check.session_active) {
+          if (check && check.session_active === false) {
             hasClickedStart = false
             idleRemainingSec = 0
-            state = await stopSession().catch(() => state)
+            state = { ...(state || {}), is_active: false }
+            await stopSession().catch(() => null)
             toast('Đã tự động dừng do quá 15 phút không có lượt Done nào.', 'err')
-          } else if (check) {
-            idleRemainingSec = Number(check.remaining_seconds || idleRemainingSec)
+          } else if (check && check.session_active) {
+            const serverRem = Number(check.remaining_seconds)
+            if (Number.isFinite(serverRem) && serverRem > 0) {
+              idleRemainingSec = serverRem
+            }
           }
         }
       }
       error = ''
     } catch (e) {
       if (!state) error = e.message
+    } finally {
+      loading = false
+      render()
     }
-    render()
   }
 
   async function handleStart() {
     if (toggling) return
     toggling = true
+    stoppingByTimeout = false
     render()
     try {
       hasClickedStart = true
       idleRemainingSec = IDLE_TIMEOUT_SEC
       await rpc('start_vote_session', { p_code: getCode() }).catch(() => null)
-      state = await startSession(activeType)
+      const nextState = await startSession(activeType)
+      state = {
+        ...(nextState || {}),
+        is_active: true,
+      }
       error = ''
     } catch (e) {
       hasClickedStart = false
@@ -241,7 +262,11 @@ export function mountAccountList(el) {
       hasClickedStart = false
       idleRemainingSec = 0
       await rpc('stop_vote_session', { p_code: getCode(), p_reason: reason }).catch(() => null)
-      state = await stopSession()
+      const nextState = await stopSession()
+      state = {
+        ...(nextState || {}),
+        is_active: false,
+      }
       if (reason === 'timeout') {
         toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
       } else {
@@ -250,6 +275,7 @@ export function mountAccountList(el) {
     } catch (e) {
       toast(e.message, 'err')
     } finally {
+      stoppingByTimeout = false
       toggling = false
       render()
     }
@@ -259,14 +285,25 @@ export function mountAccountList(el) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id, activeType, totpSecret)
-      idleRemainingSec = IDLE_TIMEOUT_SEC // Reset đồng hồ đếm ngược 15 phút mỗi lần bấm Done thành công
+      const nextState = await completeAccount(id, activeType, totpSecret)
+      const activeFlag = nextState && typeof nextState.is_active === 'boolean' ? nextState.is_active : true
+      state = {
+        ...(state || {}),
+        ...(nextState || {}),
+        is_active: activeFlag,
+      }
+      if (activeFlag) {
+        stoppingByTimeout = false
+        idleRemainingSec = IDLE_TIMEOUT_SEC
+        updateIdleBadge(true)
+      }
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
     } catch (e) {
       toast(e.message, 'err')
+    } finally {
+      busy.delete(id)
+      render()
     }
-    busy.delete(id)
-    render()
   }
 
   function openReportErrorDialog(item) {
@@ -358,12 +395,14 @@ export function mountAccountList(el) {
   const ticker = setInterval(() => {
     if (state?.personal_accounts?.length) render()
 
-    // Đếm ngược 15 phút tự dừng nếu không bấm Done
     if (hasClickedStart && state?.is_active && idleRemainingSec > 0) {
       idleRemainingSec -= 1
       updateIdleBadge(true)
-      if (idleRemainingSec === 0) {
-        handleStop('timeout')
+      if (idleRemainingSec === 0 && !stoppingByTimeout) {
+        stoppingByTimeout = true
+        Promise.resolve(handleStop('timeout')).finally(() => {
+          stoppingByTimeout = false
+        })
       }
     }
 
