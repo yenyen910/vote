@@ -479,8 +479,8 @@ export function renderReviewTab(container, user) {
   async function load() {
     try {
       const data = await rpcAuthed('get_subgroup_review_queue', {
-        p_status: filterStatus,
-        p_review_date: selectedDate,
+  p_status: filterStatus,
+  p_kpi_date: selectedDate,
       })
       if (!alive) return
       rows = data || []
