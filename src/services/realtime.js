@@ -19,13 +19,27 @@ function notifyAll(payload) {
 }
 
 function ensureChannel() {
-  if (sharedChannel) return
+  if (sharedChannel) return sharedChannel
   sharedChannel = supabase
     .channel('board')
     .on('broadcast', { event: 'board_changed' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'accounts' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'sync' }, ({ payload }) => notifyAll(payload))
     .subscribe()
+  return sharedChannel
+}
+
+export async function broadcastBoardChanged(table = 'accounts') {
+  try {
+    const ch = ensureChannel()
+    await ch.send({
+      type: 'broadcast',
+      event: 'board_changed',
+      payload: { table, at: Date.now() },
+    })
+  } catch (e) {
+    console.error('Broadcast error:', e)
+  }
 }
 
 export function onBoardChanged(callback, tables = null) {
