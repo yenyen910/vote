@@ -11,6 +11,7 @@ export function renderSubgroupsTab(container, user) {
   let teams = []
   let members = []
   let report = []
+  let memberProgressMap = {}
   let selectedDate = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
   let selectedTeamFilter = 'ALL'
   let selectedSubgroupFilter = 'ALL'
@@ -108,8 +109,11 @@ export function renderSubgroupsTab(container, user) {
   }
 
   function getMemberDoneKpi(m) {
-    const done = Number(m.done_votes ?? m.done_count ?? m.done ?? 0) || 0
-    const kpi = Number(m.kpi_votes ?? m.target_votes ?? m.kpi_target ?? m.kpi ?? 0) || 0
+    const stat = memberProgressMap[m.id]
+    const sgReport = report.find((r) => r.subgroup_id === m.subgroup_id)
+    const done = Number(stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
+    const kpi =
+      Number(stat?.kpi_target ?? sgReport?.target_votes ?? m.kpi_votes ?? m.kpi_target ?? 0) || 0
     return { done, kpi }
   }
 
@@ -608,7 +612,6 @@ export function renderSubgroupsTab(container, user) {
       return true
     })
 
-    // Chỉ lấy các subgroup thực tế có trong team/phạm vi đang hiển thị
     const subgroupNames = []
     const seenSubgroups = new Set()
     const scopedTeams =
@@ -861,15 +864,17 @@ export function renderSubgroupsTab(container, user) {
   async function load() {
     const version = ++loadVersion
     try {
-      const [teamList, userList, kpiRows] = await Promise.all([
+      const [teamList, userList, kpiRows, memberRows] = await Promise.all([
         rpcAuthed('admin_list_teams_with_subgroups'),
         rpcAuthed('admin_list_users'),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
+        rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }).catch(() => []),
       ])
       if (!alive || version !== loadVersion) return
       teams = teamList || []
       members = userList || []
       report = kpiRows || []
+      memberProgressMap = Object.fromEntries((memberRows || []).map((r) => [r.user_id, r]))
 
       rerenderFilteredViews()
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
