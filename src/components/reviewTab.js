@@ -25,6 +25,8 @@ export function renderReviewTab(container, user) {
   let filterStatus = 'pending'
   let selectedDate = getVnDateString(0)
   let rows = []
+  let seq = 0
+  let rt
 
   const todayStr = getVnDateString(0)
   const yesterdayStr = getVnDateString(-1)
@@ -477,35 +479,40 @@ export function renderReviewTab(container, user) {
   }
 
   async function load() {
+    const my = ++seq
     try {
       const data = await rpcAuthed('get_subgroup_review_queue', {
-  p_status: filterStatus,
-  p_kpi_date: selectedDate,
+        p_status: filterStatus,
+        p_kpi_date: selectedDate,
+        p_sample_pct: 100, // xóa dòng này nếu muốn giữ mẫu 20%
       })
-      if (!alive) return
+      if (!alive || my !== seq) return
       rows = data || []
       statusLine.textContent = `Ngày ${selectedDate} — Hiển thị ${rows.length} lượt vote.`
       statusLine.className = 'notice'
       renderTable()
     } catch (err) {
-      if (!alive) return
+      if (!alive || my !== seq) return
       statusLine.textContent = err.message
       statusLine.className = 'notice notice-err'
     }
   }
 
-  const unsubRealtime = onBoardChanged(
-    () => {
-      if (alive) load()
-    },
-    ['assignments', 'accounts', 'users', 'subgroups']
-  )
+  // Gom các thay đổi realtime liên tiếp và rải đều thời điểm tải lại
+  const unsubRealtime = onBoardChanged(() => {
+    clearTimeout(rt)
+    rt = setTimeout(() => alive && load(), 1000 + Math.random() * 4000)
+  }, ['assignments'])
 
   load()
-  const timer = setInterval(load, 30_000)
+  const timer = setInterval(() => {
+    if (!document.hidden) load()
+  }, 60_000)
+
   return () => {
     alive = false
     clearInterval(timer)
+    clearTimeout(rt)
     unsubRealtime()
   }
 }
