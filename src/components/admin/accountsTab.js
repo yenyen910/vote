@@ -8,7 +8,6 @@ import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
-import { importAccountsFromFile } from './importAccounts.js'
 
 const MAX_DAILY_RUNS = 6
 
@@ -18,6 +17,10 @@ function normalizeTotpSecret(input) {
   const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
   const candidate = match ? match[1] : raw
   return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
+}
+
+function normalizeIden(val) {
+  return String(val || '').trim().toLowerCase()
 }
 
 function vnDateStr(offsetDays = 0) {
@@ -80,8 +83,169 @@ function csvCell(val) {
   return s
 }
 
+function splitCsvLine(line, delimiter) {
+  const out = []
+  let cur = ''
+  let inQuotes = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"'
+        i++
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      out.push(cur.trim())
+      cur = ''
+    } else {
+      cur += ch
+    }
+  }
+  out.push(cur.trim())
+  return out
+}
+
+function parseAccountCsvText(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '')
+  const rawLines = clean
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  if (!rawLines.length) {
+    return { items: [], errors: ['File CSV trống.'] }
+  }
+
+  const firstLine = rawLines[0]
+  const commaCount = (firstLine.match(/,/g) || []).length
+  const semiCount = (firstLine.match(/;/g) || []).length
+  const delimiter = semiCount > commaCount ? ';' : ','
+
+  const firstCells = splitCsvLine(firstLine, delimiter).map((c) => c.toLowerCase())
+  const knownHeaders = new Set([
+    'identifier',
+    'email',
+    'account',
+    'tai_khoan',
+    'tài khoản',
+    'type',
+    'loai',
+    'loại',
+    'secret_ref',
+    'password',
+    'mat_khau',
+    'mật khẩu',
+    'totp_secret',
+    '2fa',
+    'secret',
+    'cooldown_hours',
+    'cooldown',
+    'status',
+    'trang_thai',
+    'trạng thái',
+  ])
+
+  const hasHeader = firstCells.some((c) => knownHeaders.has(c))
+  const headerMap = {}
+
+  if (hasHeader) {
+    firstCells.forEach((col, idx) => {
+      if (['identifier', 'email', 'account', 'tai_khoan', 'tài khoản'].includes(col)) headerMap.identifier = idx
+      else if (['type', 'loai', 'loại'].includes(col)) headerMap.type = idx
+      else if (['secret_ref', 'password', 'mat_khau', 'mật khẩu'].includes(col)) headerMap.secret_ref = idx
+      else if (['totp_secret', '2fa', 'secret'].includes(col)) headerMap.totp_secret = idx
+      else if (['cooldown_hours', 'cooldown'].includes(col)) headerMap.cooldown_hours = idx
+      else if (['status', 'trang_thai', 'trạng thái'].includes(col)) headerMap.status = idx
+    })
+  } else {
+    headerMap.type = 0
+    headerMap.identifier = 1
+    headerMap.secret_ref = 2
+    headerMap.totp_secret = 3
+    headerMap.cooldown_hours = 4
+    headerMap.status = 5
+  }
+
+  const startIdx = hasHeader ? 1 : 0
+  const items = []
+  const errors = []
+
+  for (let i = startIdx; i < rawLines.length; i++) {
+    const lineNo = i + 1
+    const cells = splitCsvLine(rawLines[i], delimiter)
+    const getCol = (key) => (headerMap[key] != null ? (cells[headerMap[key]] ?? '').trim() : '')
+
+    const rawIden = getCol('identifier')
+    if (!rawIden) {
+      errors.push(`Dòng ${lineNo}: thiếu identifier / email.`)
+      continue
+    }
+
+    const rawType = getCol('type').toLowerCase()
+    const typeVal = rawType || 'gmail'
+
+    const rawSecret = getCol('secret_ref')
+    const rawTotp = getCol('totp_secret')
+    const cleanTotp = rawTotp ? normalizeTotpSecret(rawTotp) : ''
+
+    const rawCd = getCol('cooldown_hours')
+    let cdNum = null
+    if (rawCd !== '') {
+      cdNum = Number(rawCd)
+      if (!Number.isFinite(cdNum) || cdNum < 0) {
+        errors.push(`Dòng ${lineNo} (${rawIden}): cooldown_hours "${rawCd}" không hợp lệ.`)
+        continue
+      }
+    }
+
+    const rawStatus = getCol('status').toLowerCase()
+    let mappedStatus = undefined
+    if (rawStatus !== '') {
+      if (['available', 'san sang', 'sẵn sàng', 'ready', 'ok', 'active', 'free'].includes(rawStatus)) {
+        mappedStatus = 'available'
+      } else if (['cooldown', 'cho', 'chờ', 'pending'].includes(rawStatus)) {
+        mappedStatus = 'cooldown'
+      } else if (
+        [
+          'locked',
+          'error',
+          'loi',
+          'lỗi',
+          'tam khoa',
+          'tạm khóa',
+          'die',
+          'dead',
+          'checkpoint',
+          'cp',
+          'disabled',
+        ].includes(rawStatus)
+      ) {
+        mappedStatus = 'locked'
+      } else {
+        errors.push(`Dòng ${lineNo} (${rawIden}): trạng thái "${getCol('status')}" không hợp lệ.`)
+        continue
+      }
+    }
+
+    items.push({
+      lineNo,
+      type: typeVal,
+      identifier: rawIden,
+      secret_ref: rawSecret,
+      totp_secret: cleanTotp || null,
+      cooldown_hours: cdNum,
+      status: mappedStatus,
+    })
+  }
+
+  return { items, errors }
+}
+
 export function renderAccountsTab(el) {
   let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
+  const selectedIds = new Set()
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
   const dateBar = h('div', {
@@ -273,6 +437,36 @@ export function renderAccountsTab(el) {
     h('option', { value: 'done_desc' }, 'Số lượt Done: Nhiều → Ít'),
     h('option', { value: 'cooldown_asc' }, 'Cooldown: Sắp hồi xong trước'))
 
+  const bulkEditBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-primary',
+    style: 'display:none;white-space:nowrap;',
+    onclick: () => openBulkEditModal(),
+  }, 'Chỉnh sửa')
+
+  const clearSelectionBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    style: 'display:none;white-space:nowrap;',
+    onclick: () => {
+      selectedIds.clear()
+      renderTable()
+    },
+  }, 'Bỏ chọn')
+
+  function syncBulkButtons() {
+    const count = selectedIds.size
+    if (count > 0) {
+      bulkEditBtn.style.display = ''
+      bulkEditBtn.textContent = `Chỉnh sửa (${count})`
+      clearSelectionBtn.style.display = ''
+      clearSelectionBtn.textContent = `Bỏ chọn (${count})`
+    } else {
+      bulkEditBtn.style.display = 'none'
+      clearSelectionBtn.style.display = 'none'
+    }
+  }
+
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: onFile })
   const summaryLeft = h('span', {}, 'Đang tải…')
   const summaryRight = h('span', { style: 'font-weight:600;' }, '')
@@ -292,11 +486,315 @@ export function renderAccountsTab(el) {
     dateBar,
     h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px;' },
       search, type, state, stormSelect, sortSelect,
+      bulkEditBtn,
+      clearSelectionBtn,
       h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
-      h('button', { class: 'btn btn-ghost', title: 'Cột CSV: type, identifier, secret_ref, totp_secret, cooldown_hours', onclick: () => file.click() }, 'Import CSV')),
+      h('button', {
+        class: 'btn btn-ghost',
+        title: 'Cột CSV: identifier, type, secret_ref, totp_secret, cooldown_hours, status (locked/error -> tạm khóa)',
+        onclick: () => file.click(),
+      }, 'Import CSV')),
     file, summary, box, more)
 
   renderDateBar()
+
+  function openBulkEditModal() {
+    const ids = Array.from(selectedIds)
+    if (!ids.length) {
+      toast('Vui lòng chọn ít nhất 1 tài khoản.', 'err')
+      return
+    }
+
+    const enableStatusCb = h('input', { type: 'checkbox', checked: true })
+    const statusAvailable = h('input', { type: 'radio', name: 'bulk_status', value: 'available' })
+    const statusCooldown = h('input', { type: 'radio', name: 'bulk_status', value: 'cooldown' })
+    const statusLocked = h('input', { type: 'radio', name: 'bulk_status', value: 'locked', checked: true })
+
+    const enableCooldownCb = h('input', { type: 'checkbox', checked: false })
+    const cooldownInput = h('input', {
+      class: 'input',
+      type: 'number',
+      min: '0',
+      value: String(defaultHours),
+      style: 'max-width:110px;',
+    })
+
+    const clearErrorCb = h('input', { type: 'checkbox', checked: true })
+
+    const saveBulkBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-primary',
+      onclick: async () => {
+        const chosenStatus = statusAvailable.checked
+          ? 'available'
+          : statusCooldown.checked
+            ? 'cooldown'
+            : 'locked'
+
+        const cdVal = Number(cooldownInput.value)
+        if (enableCooldownCb.checked && (!Number.isFinite(cdVal) || cdVal < 0)) {
+          return toast('Cooldown (giờ) phải >= 0.', 'err')
+        }
+
+        if (!enableStatusCb.checked && !enableCooldownCb.checked && !clearErrorCb.checked) {
+          return toast('Hãy chọn ít nhất một mục để cập nhật.', 'err')
+        }
+
+        saveBulkBtn.disabled = true
+        let okCount = 0
+        let failCount = 0
+
+        try {
+          for (const id of ids) {
+            const cur = rows.find((r) => r.id === id)
+            if (!cur) continue
+
+            const payload = {
+              type: cur.type,
+              identifier: cur.identifier,
+              secret_ref: cur.secret_ref ?? '',
+              totp_secret: cur.totp_secret ?? null,
+              status: enableStatusCb.checked ? chosenStatus : (cur.status ?? 'available'),
+              cooldown_hours: String(enableCooldownCb.checked ? cdVal : (cur.cooldown_hours ?? defaultHours)),
+            }
+
+            if (enableStatusCb.checked && chosenStatus === 'available') {
+              payload.reset_cooldown = true
+            }
+            if (clearErrorCb.checked) {
+              payload.clear_error = true
+              payload.error_reason = null
+            }
+
+            try {
+              await updateAccount(id, payload)
+              okCount++
+            } catch {
+              failCount++
+            }
+          }
+
+          d.close()
+          selectedIds.clear()
+          await load()
+          if (failCount > 0) {
+            toast(`Đã cập nhật ${okCount}/${ids.length} tài khoản (${failCount} lỗi).`, 'err')
+          } else {
+            toast(`Đã cập nhật ${okCount} tài khoản.`, 'ok')
+          }
+        } catch (err) {
+          toast(err.message, 'err')
+          saveBulkBtn.disabled = false
+        }
+      },
+    }, 'Lưu thay đổi')
+
+    const d = openDialog(
+      `Chỉnh sửa (${ids.length} tài khoản được chọn)`,
+      h(
+        'div',
+        { class: 'form', style: 'gap:12px;' },
+        h('div', { class: 'muted', style: 'font-size:12px;' }, 'Chỉ áp dụng các mục bạn tích bật bên dưới (mục bỏ tích giữ nguyên):'),
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid #e2e8f0;border-radius:8px;' },
+          h('label', { class: 'check', style: 'font-weight:600;' }, enableStatusCb, 'Đổi trạng thái'),
+          h(
+            'div',
+            { style: 'display:flex;flex-direction:column;gap:5px;padding-left:22px;font-size:13px;' },
+            h('label', { class: 'check' }, statusAvailable, 'Sẵn sàng (available)'),
+            h('label', { class: 'check' }, statusCooldown, 'Cooldown (cooldown)'),
+            h('label', { class: 'check' }, statusLocked, 'Tạm khóa (locked / error)')
+          )
+        ),
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;' },
+          h('label', { class: 'check', style: 'font-weight:600;' }, enableCooldownCb, 'Cập nhật Cooldown (giờ):'),
+          cooldownInput,
+          h('span', { class: 'muted', style: 'font-size:12px;' }, 'giờ')
+        ),
+        h(
+          'label',
+          { class: 'check', style: 'padding:4px 2px;' },
+          clearErrorCb,
+          'Xóa thông báo lỗi cũ nếu có'
+        )
+      ),
+      [saveBulkBtn]
+    )
+  }
+
+  function confirmSecretOverwrite(conflicts) {
+    return new Promise((resolve) => {
+      const checkedMap = new Map()
+      const listNodes = conflicts.map((c) => {
+        const cb = h('input', { type: 'checkbox', checked: true })
+        checkedMap.set(c.item.identifier, cb)
+        return h(
+          'label',
+          {
+            style:
+              'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;font-size:13px;cursor:pointer;',
+          },
+          h(
+            'span',
+            { style: 'display:inline-flex;align-items:center;gap:8px;' },
+            cb,
+            h('strong', {}, c.item.identifier)
+          ),
+          h(
+            'span',
+            { style: 'font-size:12px;color:#475569;' },
+            `Cũ: ${c.existing.secret_ref || '(trống)'} → Mới: ${c.item.secret_ref}`
+          )
+        )
+      })
+
+      let settled = false
+      const cancelBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-ghost',
+        onclick: () => {
+          if (settled) return
+          settled = true
+          d.close()
+          resolve(null)
+        },
+      }, 'Hủy thay đổi')
+
+      const confirmBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-primary',
+        onclick: () => {
+          if (settled) return
+          settled = true
+          const approved = new Set()
+          for (const [iden, cb] of checkedMap.entries()) {
+            if (cb.checked) approved.add(normalizeIden(iden))
+          }
+          d.close()
+          resolve(approved)
+        },
+      }, 'Xác nhận')
+
+      const d = openDialog(
+        'Xác nhận cập nhật password mới',
+        h(
+          'div',
+          { style: 'display:flex;flex-direction:column;gap:10px;' },
+          h(
+            'p',
+            { style: 'margin:0;font-size:13px;' },
+            `Phát hiện ${conflicts.length} tài khoản đã tồn tại có nhập password mới trong file CSV. Chọn xác nhận để thay đổi:`
+          ),
+          h(
+            'div',
+            {
+              style:
+                'max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;',
+            },
+            ...listNodes
+          )
+        ),
+        [cancelBtn, confirmBtn]
+      )
+    })
+  }
+
+  async function onFile() {
+    const fl = file.files[0]
+    file.value = ''
+    if (!fl) return
+
+    try {
+      const text = await fl.text()
+      const { items, errors } = parseAccountCsvText(text)
+      if (!items.length) {
+        toast(errors[0] || 'Không có dòng hợp lệ trong file CSV.', 'err')
+        return
+      }
+
+      const existingMap = new Map()
+      for (const r of rows) {
+        const k = normalizeIden(r.identifier)
+        if (k) existingMap.set(k, r)
+      }
+
+      const conflicts = []
+      for (const it of items) {
+        const ex = existingMap.get(normalizeIden(it.identifier))
+        if (ex && it.secret_ref && it.secret_ref !== (ex.secret_ref || '')) {
+          conflicts.push({ item: it, existing: ex })
+        }
+      }
+
+      let approvedSecretSet = new Set()
+      if (conflicts.length > 0) {
+        const decision = await confirmSecretOverwrite(conflicts)
+        if (decision === null) {
+          toast('Đã hủy import do không xác nhận cập nhật Secret Ref.', 'err')
+          return
+        }
+        approvedSecretSet = decision
+      }
+
+      const newRowsToInsert = []
+      let updatedCount = 0
+
+      for (const it of items) {
+        const ex = existingMap.get(normalizeIden(it.identifier))
+        const allowSecretOverwrite = approvedSecretSet.has(normalizeIden(it.identifier))
+
+        if (ex) {
+          const nextSecret = allowSecretOverwrite ? it.secret_ref : (ex.secret_ref ?? '')
+          const nextTotp = it.totp_secret || ex.totp_secret || null
+          const nextStatus = it.status !== undefined ? it.status : (ex.status ?? 'available')
+          const nextCd = it.cooldown_hours !== null ? it.cooldown_hours : (ex.cooldown_hours ?? defaultHours)
+
+          const payload = {
+            type: it.type || ex.type || 'gmail',
+            identifier: ex.identifier,
+            secret_ref: nextSecret,
+            totp_secret: nextTotp,
+            status: nextStatus,
+            cooldown_hours: String(nextCd),
+          }
+
+          if (it.status === 'available') {
+            payload.reset_cooldown = true
+          }
+
+          await updateAccount(ex.id, payload)
+          updatedCount++
+        } else {
+          newRowsToInsert.push({
+            type: it.type || 'gmail',
+            identifier: it.identifier,
+            secret_ref: it.secret_ref || '',
+            totp_secret: it.totp_secret || null,
+            status: it.status || 'available',
+            cooldown_hours: String(it.cooldown_hours !== null ? it.cooldown_hours : defaultHours),
+          })
+        }
+      }
+
+      let insertedCount = 0
+      if (newRowsToInsert.length > 0) {
+        const res = await importAccounts(newRowsToInsert)
+        if (res?.errors?.length) {
+          errors.push(...res.errors.map((e) => (typeof e === 'string' ? e : e.error || 'Lỗi thêm mới')))
+        }
+        insertedCount = Number(res?.inserted ?? (newRowsToInsert.length - (res?.errors?.length || 0)))
+      }
+
+      await load()
+      const errMsg = errors.length ? ` | Lỗi ${errors.length} dòng: ${errors[0]}` : ''
+      toast(`Import xong: thêm mới ${insertedCount}, cập nhật ${updatedCount}.${errMsg}`, errors.length ? 'err' : 'ok')
+    } catch (e) {
+      toast(e.message, 'err')
+    }
+  }
 
   function rebuildStormFilterOptions() {
     const windowMap = new Map()
@@ -329,15 +827,14 @@ export function renderAccountsTab(el) {
     el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = countdownClock(n.dataset.until) })
   }, 1000)
 
-  async function onFile() {
-    const fl = file.files[0]; file.value = ''
-    if (fl) await importAccountsFromFile(fl, rows, load)
-  }
-
   async function load() {
     try {
       const [list, settings] = await Promise.all([listAccounts(f.date), getSettings()])
       rows = list
+      const validIds = new Set(rows.map((r) => r.id))
+      for (const id of Array.from(selectedIds)) {
+        if (!validIds.has(id)) selectedIds.delete(id)
+      }
       defaultHours = Number(settings.default_cooldown_hours) || DEFAULT_COOLDOWN_HOURS
       rebuildStormFilterOptions()
       renderTable()
@@ -604,6 +1101,7 @@ export function renderAccountsTab(el) {
   }
 
   function renderTable() {
+    syncBulkButtons()
     const list = applyFilterAndSort(rows)
     const shown = list.slice(0, limit)
     const n = (s) => rows.filter((a) => a.state === s).length
@@ -616,25 +1114,64 @@ export function renderAccountsTab(el) {
     summaryRight.textContent = `Ngày ${shortDateLabel(f.date)}: ${totalDoneToday} lượt Done (${totalStormVotesToday} lượt giờ Bão ⚡)`
     more.hidden = list.length <= limit
 
+    const allShownChecked = shown.length > 0 && shown.every((a) => selectedIds.has(a.id))
+    const someShownChecked = shown.some((a) => selectedIds.has(a.id))
+
+    const selectAllCb = h('input', {
+      type: 'checkbox',
+      'aria-label': 'Chọn tất cả tài khoản',
+      checked: allShownChecked,
+      onchange: (e) => {
+        if (e.target.checked) {
+          for (const a of shown) selectedIds.add(a.id)
+        } else {
+          for (const a of shown) selectedIds.delete(a.id)
+        }
+        renderTable()
+      },
+    })
+    selectAllCb.indeterminate = !allShownChecked && someShownChecked
+
     box.replaceChildren(h('table', { class: 'table' },
-      h('thead', {}, h('tr', {}, ...['Loại', 'Tài khoản', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, shown.map((a) => h('tr', {},
-        h('td', {}, typeBadge(a.type)),
-        h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
-        h('td', {}, totpKeyCell(a)),
-        h('td', {}, stateCell(a)),
-        h('td', {}, stormSummaryCell(a)),
-        h('td', {}, progressCell(a)),
-        h('td', { class: 'row-actions' },
-          h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
-          h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
-          h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(a) }, 'Xóa')))))))
+      h('thead', {}, h('tr', {},
+        h('th', { style: 'width:36px;' }, selectAllCb),
+        ...['Loại', 'Tài khoản', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, shown.map((a) => {
+        const rowCb = h('input', {
+          type: 'checkbox',
+          'aria-label': `Chọn ${a.identifier}`,
+          checked: selectedIds.has(a.id),
+          onchange: (e) => {
+            if (e.target.checked) selectedIds.add(a.id)
+            else selectedIds.delete(a.id)
+            syncBulkButtons()
+            const nowAll = shown.length > 0 && shown.every((x) => selectedIds.has(x.id))
+            const nowSome = shown.some((x) => selectedIds.has(x.id))
+            selectAllCb.checked = nowAll
+            selectAllCb.indeterminate = !nowAll && nowSome
+          },
+        })
+
+        return h('tr', {},
+          h('td', {}, rowCb),
+          h('td', {}, typeBadge(a.type)),
+          h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
+          h('td', {}, totpKeyCell(a)),
+          h('td', {}, stateCell(a)),
+          h('td', {}, stormSummaryCell(a)),
+          h('td', {}, progressCell(a)),
+          h('td', { class: 'row-actions' },
+            h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
+            h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
+            h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(a) }, 'Xóa'))
+        )
+      }))))
   }
 
   async function remove(a) {
     const warn = a.state === 'assigned' ? ` ${a.assigned_to} đang làm tài khoản này, họ sẽ nhận tài khoản khác.` : ''
     if (!(await confirmDialog(`Xóa tài khoản "${a.identifier}"?${warn}`, 'Xóa'))) return
-    try { await deleteAccount(a.id); toast('Đã xóa'); load() } catch (e) { toast(e.message, 'err') }
+    try { await deleteAccount(a.id); selectedIds.delete(a.id); toast('Đã xóa'); load() } catch (e) { toast(e.message, 'err') }
   }
 
   function openForm(item) {
