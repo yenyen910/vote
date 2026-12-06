@@ -457,9 +457,16 @@ export function renderAccountsTab(el) {
     onclick: () => openBulkEditModal(),
   }, 'Chỉnh sửa')
 
+  const bulkDeleteBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm btn-text-danger',
+    style: `${equalActionBtnStyle}border:1px solid #fecaca;background:#fef2f2;color:#dc2626;`,
+    onclick: () => bulkRemoveSelected(),
+  }, 'Xóa')
+
   const selectionBar = h('div', {
     style: 'display:none;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;',
-  }, clearSelectionBtn, bulkEditBtn)
+  }, clearSelectionBtn, bulkEditBtn, bulkDeleteBtn)
 
   function syncBulkButtons() {
     const count = selectedIds.size
@@ -467,8 +474,51 @@ export function renderAccountsTab(el) {
       selectionBar.style.display = 'flex'
       clearSelectionBtn.textContent = `Bỏ chọn (${count})`
       bulkEditBtn.textContent = `Chỉnh sửa (${count})`
+      bulkDeleteBtn.textContent = `Xóa (${count})`
     } else {
       selectionBar.style.display = 'none'
+    }
+  }
+
+  async function bulkRemoveSelected() {
+    const ids = Array.from(selectedIds)
+    if (!ids.length) {
+      toast('Vui lòng chọn ít nhất 1 tài khoản.', 'err')
+      return
+    }
+
+    const workingCount = ids.filter((id) => rows.find((r) => r.id === id)?.state === 'assigned').length
+    const warn = workingCount > 0 ? ` Có ${workingCount} tài khoản đang có member làm, họ sẽ nhận tài khoản khác.` : ''
+
+    if (!(await confirmDialog(`Xóa ${ids.length} tài khoản đã chọn?${warn}`, 'Xóa'))) return
+
+    bulkDeleteBtn.disabled = true
+    let okCount = 0
+    let failCount = 0
+
+    try {
+      for (const id of ids) {
+        try {
+          await deleteAccount(id)
+          selectedIds.delete(id)
+          okCount++
+        } catch {
+          failCount++
+        }
+      }
+
+      await broadcastBoardChanged('accounts')
+      await load()
+
+      if (failCount > 0) {
+        toast(`Đã xóa ${okCount}/${ids.length} tài khoản (${failCount} lỗi).`, 'err')
+      } else {
+        toast(`Đã xóa ${okCount} tài khoản.`, 'ok')
+      }
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      bulkDeleteBtn.disabled = false
     }
   }
 
@@ -662,7 +712,7 @@ export function renderAccountsTab(el) {
     return new Promise((resolve) => {
       const checkedMap = new Map()
       const listNodes = conflicts.map((c) => {
-        const cb = h('input', { type: 'checkbox', checked: true, style: 'width:auto;margin:0;' })
+        const cb = h('input', { type: 'checkbox', checked: true })
         checkedMap.set(c.item.identifier, cb)
         return h(
           'label',
