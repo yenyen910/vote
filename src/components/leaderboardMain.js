@@ -1,4 +1,183 @@
-function renderTable() {
+import { createClient } from '@supabase/supabase-js'
+import { h } from '../utils/dom.js'
+import '../styles/weyoungBoard.css'
+
+const sb = createClient(
+  import.meta.env.VITE_SUPABASE_URL,
+  import.meta.env.VITE_SUPABASE_ANON_KEY
+)
+
+const ORDER = [
+  'weyoung artist',
+  'best fandom forever',
+  'best fanmeeting of the year',
+]
+
+// Các mốc request: 1m, 5m, 15m, 30m, 1h, 1d
+const PERIODS = [
+  { minutes: 1, label: '1m', pollSec: 60 },
+  { minutes: 5, label: '5m', pollSec: 300 },
+  { minutes: 15, label: '15m', pollSec: 900 },
+  { minutes: 30, label: '30m', pollSec: 1800 },
+  { minutes: 60, label: '1h', pollSec: 3600 },
+  { minutes: 1440, label: '1d', pollSec: 3600 },
+]
+
+const ANCHOR_NAME = 'Mason Nguyễn'
+
+const norm = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .trim()
+
+const fmt = (n) => Number(n || 0).toLocaleString('vi-VN')
+
+function fmtClock(iso) {
+  if (!iso) return '--:--:--'
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(iso))
+}
+
+export function mountLeaderboardMain(el) {
+  let rows = []
+  let awards = []
+  let base = {}
+  let loading = false
+  let error = ''
+  let debounceTimer = null
+
+  let cur = localStorage.wyTab || ''
+  let period = Number(localStorage.wyP || 1)
+  let remainSec = (PERIODS.find((p) => p.minutes === period) || PERIODS[0]).pollSec
+
+  const updatedText = h('span', {}, 'Cập nhật: --:--:--')
+  const countdownText = h('span', { class: 'wy-countdown' }, `Làm mới sau: ${remainSec}s`)
+  const refreshBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'wy-refresh-btn',
+      onclick: () => manualRefresh(),
+    },
+    '↻ Làm mới'
+  )
+
+  const tabBar = h('div', { class: 'wy-tabs' })
+  const periodBar = h('div', { class: 'wy-periods' })
+  const bodyEl = h('div', { class: 'wy-body' })
+
+  const root = h(
+    'section',
+    { class: 'wy-card' },
+    h(
+      'div',
+      { class: 'wy-header' },
+      h(
+        'div',
+        {},
+        h('h2', { class: 'wy-title' }, 'Bảng xếp hạng WeYoung'),
+        h('p', { class: 'wy-subtitle' }, 'Đối chiếu trực tiếp theo mốc ', h('strong', {}, ANCHOR_NAME))
+      ),
+      h(
+        'div',
+        { class: 'wy-status-group' },
+        h('div', { class: 'wy-updated-pill' }, h('span', { class: 'wy-dot' }), updatedText),
+        refreshBtn
+      )
+    ),
+    h('div', { class: 'wy-tabs-wrap' }, tabBar),
+    h('div', { class: 'wy-toolbar' }, periodBar, countdownText),
+    bodyEl
+  )
+
+  el.replaceChildren(root)
+
+  function getPeriodCfg() {
+    return PERIODS.find((p) => p.minutes === period) || PERIODS[0]
+  }
+
+  function resetCountdown() {
+    remainSec = getPeriodCfg().pollSec
+    countdownText.textContent = `Làm mới sau: ${remainSec}s`
+  }
+
+  function renderControls() {
+    const tabList = awards.length
+      ? awards
+      : ['WeYoung Artist', 'Best Fandom Forever', 'Best FanMeeting Of The Year']
+
+    tabBar.style.gridTemplateColumns = `repeat(${tabList.length}, minmax(0, 1fr))`
+    tabBar.replaceChildren(
+      ...tabList.map((a) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `wy-tab ${a === cur ? 'is-active' : ''}`,
+            title: a,
+            onclick: async () => {
+              if (cur === a) return
+              cur = a
+              localStorage.wyTab = a
+              renderControls()
+              await loadBase()
+              renderTable()
+            },
+          },
+          a
+        )
+      )
+    )
+
+    periodBar.replaceChildren(
+      h('span', { class: 'wy-periods-label' }, 'Mốc request:'),
+      ...PERIODS.map((p) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `wy-period-btn ${p.minutes === period ? 'is-active' : ''}`,
+            onclick: async () => {
+              if (period === p.minutes) return
+              period = p.minutes
+              localStorage.wyP = String(p.minutes)
+              resetCountdown()
+              renderControls()
+              await loadBase()
+              renderTable()
+            },
+          },
+          p.label
+        )
+      )
+    )
+
+    refreshBtn.disabled = loading
+    refreshBtn.textContent = loading ? 'Đang tải…' : '↻ Làm mới'
+  }
+
+  async function loadBase() {
+    base = {}
+    const id = rows.find((r) => r.award_name === cur)?.award_id
+    if (!id) return
+    const { data } = await sb.rpc('wy_votes_at', {
+      p_award: id,
+      p_minutes: period,
+    })
+    for (const d of data || []) {
+      base[d.candidate_id] = Number(d.votes) || 0
+    }
+  }
+
+  function renderTable() {
     if (error && !rows.length) {
       bodyEl.replaceChildren(h('div', { class: 'notice notice-err' }, error))
       return
@@ -23,7 +202,7 @@ function renderTable() {
     })
     const anchorVotes = fullAnchorIdx >= 0 ? Number(sorted[fullAnchorIdx].votes) || 0 : null
 
-    // Chỉ lấy Top 7 (nếu mốc Mason nằm ngoài top 7 thì lấy Top 6 + dòng Mason ở cuối)
+    // Chỉ lấy Top 7 (nếu mốc Mason nằm ngoài top 7 thì giữ Top 6 + dòng Mason)
     let displayList = sorted.slice(0, 7).map((item, idx) => ({ item, rank: idx + 1 }))
     if (fullAnchorIdx >= 7) {
       displayList = [
@@ -105,3 +284,72 @@ function renderTable() {
       )
     )
   }
+
+  async function load() {
+    if (loading) return
+    loading = true
+    renderControls()
+    try {
+      const { data, error: err } = await sb.from('wy_latest').select('*')
+      if (err) throw err
+      rows = data || []
+      awards = [...new Set(rows.map((r) => r.award_name))].sort((a, b) => {
+        const x = ORDER.indexOf(norm(a))
+        const y = ORDER.indexOf(norm(b))
+        return (x < 0 ? 9 : x) - (y < 0 ? 9 : y)
+      })
+      if (!awards.includes(cur)) cur = awards[0] || ''
+      error = ''
+      await loadBase()
+    } catch (e) {
+      error = e.message || 'Không tải được dữ liệu WeYoung'
+    } finally {
+      loading = false
+      renderControls()
+      renderTable()
+    }
+  }
+
+  async function manualRefresh() {
+    if (loading) return
+    resetCountdown()
+    loading = true
+    renderControls()
+    try {
+      await fetch('/api/refresh-weyoung')
+    } catch (_) {
+      // Vẫn đọc dữ liệu hiện có từ Supabase nếu endpoint chưa khả dụng
+    } finally {
+      loading = false
+      await load()
+    }
+  }
+
+  const ticker = setInterval(() => {
+    if (document.hidden) return
+    remainSec -= 1
+    if (remainSec <= 0) {
+      resetCountdown()
+      load()
+    } else {
+      countdownText.textContent = `Làm mới sau: ${remainSec}s`
+    }
+  }, 1000)
+
+  const channel = sb
+    .channel('wy_realtime')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'wy_latest' }, () => {
+      clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(load, 400)
+    })
+    .subscribe()
+
+  renderControls()
+  load()
+
+  return () => {
+    clearInterval(ticker)
+    clearTimeout(debounceTimer)
+    sb.removeChannel(channel)
+  }
+}
