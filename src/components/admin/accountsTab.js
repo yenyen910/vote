@@ -437,33 +437,38 @@ export function renderAccountsTab(el) {
     h('option', { value: 'done_desc' }, 'Số lượt Done: Nhiều → Ít'),
     h('option', { value: 'cooldown_asc' }, 'Cooldown: Sắp hồi xong trước'))
 
-  const bulkEditBtn = h('button', {
-    type: 'button',
-    class: 'btn btn-primary',
-    style: 'display:none;white-space:nowrap;',
-    onclick: () => openBulkEditModal(),
-  }, 'Chỉnh sửa')
+  const equalActionBtnStyle =
+    'min-width:112px;height:34px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;white-space:nowrap;font-size:13px;font-weight:600;'
 
   const clearSelectionBtn = h('button', {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
-    style: 'display:none;white-space:nowrap;',
+    style: equalActionBtnStyle,
     onclick: () => {
       selectedIds.clear()
       renderTable()
     },
   }, 'Bỏ chọn')
 
+  const bulkEditBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-primary btn-sm',
+    style: equalActionBtnStyle,
+    onclick: () => openBulkEditModal(),
+  }, 'Chỉnh sửa')
+
+  const selectionBar = h('div', {
+    style: 'display:none;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;',
+  }, clearSelectionBtn, bulkEditBtn)
+
   function syncBulkButtons() {
     const count = selectedIds.size
     if (count > 0) {
-      bulkEditBtn.style.display = ''
-      bulkEditBtn.textContent = `Chỉnh sửa (${count})`
-      clearSelectionBtn.style.display = ''
+      selectionBar.style.display = 'flex'
       clearSelectionBtn.textContent = `Bỏ chọn (${count})`
+      bulkEditBtn.textContent = `Chỉnh sửa (${count})`
     } else {
-      bulkEditBtn.style.display = 'none'
-      clearSelectionBtn.style.display = 'none'
+      selectionBar.style.display = 'none'
     }
   }
 
@@ -486,15 +491,13 @@ export function renderAccountsTab(el) {
     dateBar,
     h('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px;' },
       search, type, state, stormSelect, sortSelect,
-      bulkEditBtn,
-      clearSelectionBtn,
       h('button', { class: 'btn btn-primary btn-plus push', title: 'Thêm tài khoản', 'aria-label': 'Thêm tài khoản', onclick: () => openForm() }, '+'),
       h('button', {
         class: 'btn btn-ghost',
         title: 'Cột CSV: identifier, type, secret_ref, totp_secret, cooldown_hours, status (locked/error -> tạm khóa)',
         onclick: () => file.click(),
       }, 'Import CSV')),
-    file, summary, box, more)
+    file, selectionBar, summary, box, more)
 
   renderDateBar()
 
@@ -659,9 +662,21 @@ export function renderAccountsTab(el) {
           if (settled) return
           settled = true
           d.close()
-          resolve(null)
+          resolve({ action: 'cancel', approvedSecretSet: new Set(), skippedConflictSet: new Set() })
         },
-      }, 'Hủy thay đổi')
+      }, 'Hủy import')
+
+      const skipConflictsBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-ghost',
+        onclick: () => {
+          if (settled) return
+          settled = true
+          const skipped = new Set(conflicts.map((c) => normalizeIden(c.item.identifier)))
+          d.close()
+          resolve({ action: 'skip_conflicts', approvedSecretSet: new Set(), skippedConflictSet: skipped })
+        },
+      }, 'Bỏ qua acc đổi password')
 
       const confirmBtn = h('button', {
         type: 'button',
@@ -674,7 +689,7 @@ export function renderAccountsTab(el) {
             if (cb.checked) approved.add(normalizeIden(iden))
           }
           d.close()
-          resolve(approved)
+          resolve({ action: 'confirm', approvedSecretSet: approved, skippedConflictSet: new Set() })
         },
       }, 'Xác nhận')
 
@@ -686,7 +701,7 @@ export function renderAccountsTab(el) {
           h(
             'p',
             { style: 'margin:0;font-size:13px;' },
-            `Phát hiện ${conflicts.length} tài khoản đã tồn tại có nhập password mới trong file CSV. Chọn xác nhận để thay đổi:`
+            `Phát hiện ${conflicts.length} tài khoản đã tồn tại có đổi password mới trong file CSV. Bạn có thể chọn xác nhận ghi đè, hoặc bỏ qua các tài khoản này để cập nhật các phần hợp lệ khác:`
           ),
           h(
             'div',
@@ -697,7 +712,7 @@ export function renderAccountsTab(el) {
             ...listNodes
           )
         ),
-        [cancelBtn, confirmBtn]
+        [cancelBtn, skipConflictsBtn, confirmBtn]
       )
     })
   }
@@ -730,21 +745,31 @@ export function renderAccountsTab(el) {
       }
 
       let approvedSecretSet = new Set()
+      let skippedConflictSet = new Set()
+
       if (conflicts.length > 0) {
         const decision = await confirmSecretOverwrite(conflicts)
-        if (decision === null) {
-          toast('Đã hủy import do không xác nhận cập nhật Secret Ref.', 'err')
+        if (!decision || decision.action === 'cancel') {
+          toast('Đã hủy import.', 'err')
           return
         }
-        approvedSecretSet = decision
+        approvedSecretSet = decision.approvedSecretSet
+        skippedConflictSet = decision.skippedConflictSet
       }
 
       const newRowsToInsert = []
       let updatedCount = 0
+      let skippedCount = 0
 
       for (const it of items) {
-        const ex = existingMap.get(normalizeIden(it.identifier))
-        const allowSecretOverwrite = approvedSecretSet.has(normalizeIden(it.identifier))
+        const idenKey = normalizeIden(it.identifier)
+        if (skippedConflictSet.has(idenKey)) {
+          skippedCount++
+          continue
+        }
+
+        const ex = existingMap.get(idenKey)
+        const allowSecretOverwrite = approvedSecretSet.has(idenKey)
 
         if (ex) {
           const nextSecret = allowSecretOverwrite ? it.secret_ref : (ex.secret_ref ?? '')
@@ -789,8 +814,12 @@ export function renderAccountsTab(el) {
       }
 
       await load()
+      const skipNote = skippedCount ? ` | Bỏ qua ${skippedCount} acc đổi password` : ''
       const errMsg = errors.length ? ` | Lỗi ${errors.length} dòng: ${errors[0]}` : ''
-      toast(`Import xong: thêm mới ${insertedCount}, cập nhật ${updatedCount}.${errMsg}`, errors.length ? 'err' : 'ok')
+      toast(
+        `Import xong: thêm mới ${insertedCount}, cập nhật ${updatedCount}${skipNote}${errMsg}`,
+        errors.length ? 'err' : 'ok'
+      )
     } catch (e) {
       toast(e.message, 'err')
     }
