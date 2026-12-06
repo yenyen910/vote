@@ -501,28 +501,46 @@ export function renderAccountsTab(el) {
 
   renderDateBar()
 
-  function openBulkEditModal() {
+ function openBulkEditModal() {
     const ids = Array.from(selectedIds)
     if (!ids.length) {
       toast('Vui lòng chọn ít nhất 1 tài khoản.', 'err')
       return
     }
 
-    const enableStatusCb = h('input', { type: 'checkbox', checked: true })
-    const statusAvailable = h('input', { type: 'radio', name: 'bulk_status', value: 'available' })
-    const statusCooldown = h('input', { type: 'radio', name: 'bulk_status', value: 'cooldown' })
-    const statusLocked = h('input', { type: 'radio', name: 'bulk_status', value: 'locked', checked: true })
+    const rowStyle =
+      'display:inline-flex;align-items:center;gap:8px;width:fit-content;margin:0;cursor:pointer;line-height:1.35;'
+    const boxInputStyle = 'width:auto;height:auto;margin:0;flex:0 0 auto;cursor:pointer;'
 
-    const enableCooldownCb = h('input', { type: 'checkbox', checked: false })
+    const makeOption = (inputEl, labelText, extraStyle = '') =>
+      h(
+        'label',
+        { style: `${rowStyle}${extraStyle}` },
+        inputEl,
+        h('span', { style: 'white-space:nowrap;' }, labelText)
+      )
+
+    const enableStatusCb = h('input', { type: 'checkbox', checked: true, style: boxInputStyle })
+    const statusAvailable = h('input', { type: 'radio', name: 'bulk_status', value: 'available', style: boxInputStyle })
+    const statusCooldown = h('input', { type: 'radio', name: 'bulk_status', value: 'cooldown', style: boxInputStyle })
+    const statusLocked = h('input', {
+      type: 'radio',
+      name: 'bulk_status',
+      value: 'locked',
+      checked: true,
+      style: boxInputStyle,
+    })
+
+    const enableCooldownCb = h('input', { type: 'checkbox', checked: false, style: boxInputStyle })
     const cooldownInput = h('input', {
       class: 'input',
       type: 'number',
       min: '0',
       value: String(defaultHours),
-      style: 'max-width:110px;',
+      style: 'width:90px;flex:0 0 auto;',
     })
 
-    const clearErrorCb = h('input', { type: 'checkbox', checked: true })
+    const clearErrorCb = h('input', { type: 'checkbox', checked: true, style: boxInputStyle })
 
     const saveBulkBtn = h('button', {
       type: 'button',
@@ -596,32 +614,43 @@ export function renderAccountsTab(el) {
       `Chỉnh sửa (${ids.length} tài khoản được chọn)`,
       h(
         'div',
-        { class: 'form', style: 'gap:12px;' },
-        h('div', { class: 'muted', style: 'font-size:12px;' }, 'Chỉ áp dụng các mục bạn tích bật bên dưới (mục bỏ tích giữ nguyên):'),
+        { style: 'display:flex;flex-direction:column;gap:12px;' },
         h(
           'div',
-          { style: 'display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid #e2e8f0;border-radius:8px;' },
-          h('label', { class: 'check', style: 'font-weight:600;' }, enableStatusCb, 'Đổi trạng thái'),
+          { style: 'font-size:12px;color:#64748b;' },
+          'Chỉ áp dụng cho các mục được chọn:'
+        ),
+        h(
+          'div',
+          {
+            style:
+              'display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;',
+          },
+          makeOption(enableStatusCb, 'Đổi trạng thái', 'font-weight:600;'),
           h(
             'div',
-            { style: 'display:flex;flex-direction:column;gap:5px;padding-left:22px;font-size:13px;' },
-            h('label', { class: 'check' }, statusAvailable, 'Sẵn sàng (available)'),
-            h('label', { class: 'check' }, statusCooldown, 'Cooldown (cooldown)'),
-            h('label', { class: 'check' }, statusLocked, 'Tạm khóa (locked / error)')
+            {
+              style: 'display:flex;flex-direction:column;gap:6px;padding-left:24px;font-size:13px;',
+            },
+            makeOption(statusAvailable, 'Sẵn sàng (available)'),
+            makeOption(statusCooldown, 'Cooldown (cooldown)'),
+            makeOption(statusLocked, 'Tạm khóa (locked / error)')
           )
         ),
         h(
           'div',
-          { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid #e2e8f0;border-radius:8px;' },
-          h('label', { class: 'check', style: 'font-weight:600;' }, enableCooldownCb, 'Cập nhật Cooldown (giờ):'),
+          {
+            style:
+              'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;',
+          },
+          makeOption(enableCooldownCb, 'Cập nhật Cooldown (giờ):', 'font-weight:600;'),
           cooldownInput,
-          h('span', { class: 'muted', style: 'font-size:12px;' }, 'giờ')
+          h('span', { style: 'font-size:12px;color:#64748b;' }, 'giờ')
         ),
         h(
-          'label',
-          { class: 'check', style: 'padding:4px 2px;' },
-          clearErrorCb,
-          'Xóa thông báo lỗi cũ nếu có'
+          'div',
+          { style: 'padding:2px 4px;' },
+          makeOption(clearErrorCb, 'Xóa thông báo lỗi cũ nếu có', 'font-size:13px;')
         )
       ),
       [saveBulkBtn]
