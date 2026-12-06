@@ -2,7 +2,7 @@ import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
 import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
-import { onBoardChanged } from '../../services/realtime.js'
+import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
 import { PAGE_SIZE, DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
@@ -501,7 +501,7 @@ export function renderAccountsTab(el) {
 
   renderDateBar()
 
- function openBulkEditModal() {
+  function openBulkEditModal() {
     const ids = Array.from(selectedIds)
     if (!ids.length) {
       toast('Vui lòng chọn ít nhất 1 tài khoản.', 'err')
@@ -597,6 +597,7 @@ export function renderAccountsTab(el) {
 
           d.close()
           selectedIds.clear()
+          await broadcastBoardChanged('accounts')
           await load()
           if (failCount > 0) {
             toast(`Đã cập nhật ${okCount}/${ids.length} tài khoản (${failCount} lỗi).`, 'err')
@@ -661,7 +662,7 @@ export function renderAccountsTab(el) {
     return new Promise((resolve) => {
       const checkedMap = new Map()
       const listNodes = conflicts.map((c) => {
-        const cb = h('input', { type: 'checkbox', checked: true })
+        const cb = h('input', { type: 'checkbox', checked: true, style: 'width:auto;margin:0;' })
         checkedMap.set(c.item.identifier, cb)
         return h(
           'label',
@@ -842,6 +843,7 @@ export function renderAccountsTab(el) {
         insertedCount = Number(res?.inserted ?? (newRowsToInsert.length - (res?.errors?.length || 0)))
       }
 
+      await broadcastBoardChanged('accounts')
       await load()
       const skipNote = skippedCount ? ` | Bỏ qua ${skippedCount} acc đổi password` : ''
       const errMsg = errors.length ? ` | Lỗi ${errors.length} dòng: ${errors[0]}` : ''
@@ -1229,7 +1231,13 @@ export function renderAccountsTab(el) {
   async function remove(a) {
     const warn = a.state === 'assigned' ? ` ${a.assigned_to} đang làm tài khoản này, họ sẽ nhận tài khoản khác.` : ''
     if (!(await confirmDialog(`Xóa tài khoản "${a.identifier}"?${warn}`, 'Xóa'))) return
-    try { await deleteAccount(a.id); selectedIds.delete(a.id); toast('Đã xóa'); load() } catch (e) { toast(e.message, 'err') }
+    try {
+      await deleteAccount(a.id)
+      selectedIds.delete(a.id)
+      await broadcastBoardChanged('accounts')
+      toast('Đã xóa')
+      load()
+    } catch (e) { toast(e.message, 'err') }
   }
 
   function openForm(item) {
@@ -1272,6 +1280,7 @@ export function renderAccountsTab(el) {
             const res = await importAccounts([row])
             if (res.errors.length) throw new Error(res.errors[0].error)
           }
+          await broadcastBoardChanged('accounts')
           d.close(); toast('Đã lưu'); load()
         } catch (e) { toast(e.message, 'err'); save.disabled = false }
       },
