@@ -13,6 +13,8 @@ export function renderSubgroupsTab(container, user) {
   let report = []
   let selectedDate = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
   let selectedTeamFilter = 'ALL'
+  let selectedSubgroupFilter = 'ALL'
+  let memberSearchQuery = ''
 
   const statusLine = h('p', { class: 'notice', role: 'status' }, 'Đang tải dữ liệu nhóm nhỏ & KPI…')
   const filterTabsBar = h('div', {
@@ -96,6 +98,21 @@ export function renderSubgroupsTab(container, user) {
     return found ? found.id : null
   }
 
+  function getSubgroupNameById(subgroupId, fallback = '') {
+    if (fallback) return String(fallback).trim()
+    for (const t of teams) {
+      const found = (t.subgroups || []).find((s) => s.id === subgroupId)
+      if (found) return found.name
+    }
+    return ''
+  }
+
+  function getMemberDoneKpi(m) {
+    const done = Number(m.done_votes ?? m.done_count ?? m.done ?? 0) || 0
+    const kpi = Number(m.kpi_votes ?? m.target_votes ?? m.kpi_target ?? m.kpi ?? 0) || 0
+    return { done, kpi }
+  }
+
   function renderFilterTabs() {
     if (!teams.length) {
       filterTabsBar.replaceChildren()
@@ -104,6 +121,7 @@ export function renderSubgroupsTab(container, user) {
 
     if (selectedTeamFilter !== 'ALL' && !teams.some((t) => t.id === selectedTeamFilter)) {
       selectedTeamFilter = 'ALL'
+      selectedSubgroupFilter = 'ALL'
     }
 
     const totalSubgroups = report.length
@@ -120,6 +138,7 @@ export function renderSubgroupsTab(container, user) {
           style: pillStyle(selectedTeamFilter === 'ALL'),
           onclick: () => {
             selectedTeamFilter = 'ALL'
+            selectedSubgroupFilter = 'ALL'
             rerenderFilteredViews()
           },
         },
@@ -134,6 +153,7 @@ export function renderSubgroupsTab(container, user) {
             style: pillStyle(selectedTeamFilter === t.id),
             onclick: () => {
               selectedTeamFilter = t.id
+              selectedSubgroupFilter = 'ALL'
               rerenderFilteredViews()
             },
           },
@@ -582,16 +602,138 @@ export function renderSubgroupsTab(container, user) {
   }
 
   function renderMemberAssignment() {
-    const assignable = members.filter((m) => {
+    const assignableBase = members.filter((m) => {
       if (m.role === 'admin' || m.role === 'leader') return false
       if (selectedTeamFilter !== 'ALL' && m.team_id !== selectedTeamFilter) return false
       return true
     })
+
+    // Chỉ lấy các subgroup thực tế có trong team/phạm vi đang hiển thị
+    const subgroupNames = []
+    const seenSubgroups = new Set()
+    const scopedTeams =
+      selectedTeamFilter === 'ALL' ? teams : teams.filter((t) => t.id === selectedTeamFilter)
+
+    for (const t of scopedTeams) {
+      for (const sg of t.subgroups || []) {
+        const name = String(sg.name || '').trim()
+        if (name && !seenSubgroups.has(name)) {
+          seenSubgroups.add(name)
+          subgroupNames.push(name)
+        }
+      }
+    }
+    for (const m of assignableBase) {
+      const name = getSubgroupNameById(m.subgroup_id, m.subgroup_name || m.subgroup)
+      if (name && !seenSubgroups.has(name)) {
+        seenSubgroups.add(name)
+        subgroupNames.push(name)
+      }
+    }
+
+    const unassignedSubCount = assignableBase.filter(
+      (m) => !getSubgroupNameById(m.subgroup_id, m.subgroup_name || m.subgroup)
+    ).length
+
+    if (selectedSubgroupFilter !== 'ALL') {
+      const stillValid =
+        selectedSubgroupFilter === 'NONE'
+          ? unassignedSubCount > 0
+          : subgroupNames.includes(selectedSubgroupFilter)
+      if (!stillValid) selectedSubgroupFilter = 'ALL'
+    }
+
+    const q = memberSearchQuery.trim().toLowerCase()
+    const filteredAssignable = assignableBase.filter((m) => {
+      const sgName = getSubgroupNameById(m.subgroup_id, m.subgroup_name || m.subgroup)
+      if (selectedSubgroupFilter === 'NONE' && sgName) return false
+      if (
+        selectedSubgroupFilter !== 'ALL' &&
+        selectedSubgroupFilter !== 'NONE' &&
+        sgName !== selectedSubgroupFilter
+      ) {
+        return false
+      }
+      if (q) {
+        const hay = `${m.name || ''} ${m.code || ''} ${sgName}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+
+    const pillStyle = (active) =>
+      active
+        ? 'padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:700;border:1px solid #1e293b;background:#1e293b;color:#ffffff;cursor:pointer;'
+        : 'padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;cursor:pointer;'
+
+    const subgroupFilterPills = h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;' },
+      h(
+        'button',
+        {
+          type: 'button',
+          style: pillStyle(selectedSubgroupFilter === 'ALL'),
+          onclick: () => {
+            selectedSubgroupFilter = 'ALL'
+            renderMemberAssignment()
+          },
+        },
+        `Tất cả (${assignableBase.length})`
+      ),
+      ...subgroupNames.map((sgName) => {
+        const cnt = assignableBase.filter(
+          (m) => getSubgroupNameById(m.subgroup_id, m.subgroup_name || m.subgroup) === sgName
+        ).length
+        return h(
+          'button',
+          {
+            type: 'button',
+            style: pillStyle(selectedSubgroupFilter === sgName),
+            onclick: () => {
+              selectedSubgroupFilter = sgName
+              renderMemberAssignment()
+            },
+          },
+          `${sgName} (${cnt})`
+        )
+      }),
+      unassignedSubCount > 0
+        ? h(
+            'button',
+            {
+              type: 'button',
+              style: pillStyle(selectedSubgroupFilter === 'NONE'),
+              onclick: () => {
+                selectedSubgroupFilter = 'NONE'
+                renderMemberAssignment()
+              },
+            },
+            `Chưa có nhóm nhỏ (${unassignedSubCount})`
+          )
+        : null
+    )
+
+    const searchInput = h('input', {
+      class: 'input',
+      type: 'search',
+      placeholder: 'Tìm tên, mã hoặc nhóm nhỏ…',
+      value: memberSearchQuery,
+      style: 'max-width:220px;',
+      oninput: (e) => {
+        memberSearchQuery = e.target.value
+        renderMemberAssignment()
+      },
+    })
+
     const tbody = h('tbody')
 
-    for (const m of assignable) {
+    for (const m of filteredAssignable) {
       const teamObj = teams.find((t) => t.id === m.team_id)
       const subOptions = teamObj ? teamObj.subgroups || [] : []
+      const { done, kpi } = getMemberDoneKpi(m)
+      const pct = kpi > 0 ? Math.min(100, Math.round((done / kpi) * 100)) : 0
+      const isDone = kpi > 0 && done >= kpi
 
       const subSelect = h(
         'select',
@@ -645,6 +787,26 @@ export function renderSubgroupsTab(container, user) {
             'td',
             {},
             h(
+              'div',
+              { style: 'font-size:13px;font-variant-numeric:tabular-nums;' },
+              h('strong', { style: isDone ? 'color:#15803d;' : '' }, `${done} / ${kpi}`),
+              kpi > 0 ? h('span', { style: 'color:#64748b;font-size:11.5px;' }, ` (${pct}%)`) : null
+            ),
+            h(
+              'div',
+              {
+                style:
+                  'width:96px;height:5px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:4px;',
+              },
+              h('div', {
+                style: `width:${pct}%;height:100%;background:${isDone ? '#16a34a' : '#2563eb'};border-radius:999px;`,
+              })
+            )
+          ),
+          h(
+            'td',
+            {},
+            h(
               'label',
               { style: 'display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;' },
               revCheckbox,
@@ -657,7 +819,15 @@ export function renderSubgroupsTab(container, user) {
     }
 
     assignSection.replaceChildren(
-      h('h4', { style: 'margin:18px 0 8px;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${assignable.length} thành viên)`),
+      h(
+        'div',
+        {
+          style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:18px 0 8px;',
+        },
+        h('h4', { style: 'margin:0;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${filteredAssignable.length} thành viên)`),
+        searchInput
+      ),
+      subgroupFilterPills,
       h(
         'div',
         { class: 'table-wrap' },
@@ -670,8 +840,8 @@ export function renderSubgroupsTab(container, user) {
             h(
               'tr',
               {},
-              ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Quyền Rà soát', 'Thao tác'].map((t) =>
-                h('th', {}, t)
+              ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Done / KPI', 'Quyền Rà soát', 'Thao tác'].map(
+                (t) => h('th', {}, t)
               )
             )
           ),
