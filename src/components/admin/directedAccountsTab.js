@@ -55,6 +55,15 @@ function parseImportRows(rawText) {
   return out
 }
 
+function formatMemberLabel(m) {
+  const parts = [m.name || m.code || String(m.id)]
+  if (m.code && m.name) parts.push(`(${m.code})`)
+  if (m.role) parts.push(`• ${m.role}`)
+  const group = [m.team_name, m.subgroup_name].filter(Boolean).join('/')
+  if (group) parts.push(`[${group}]`)
+  return parts.join(' ')
+}
+
 export function renderDirectedAccountsTab(container, user) {
   let alive = true
   let showAddBox = false
@@ -62,6 +71,7 @@ export function renderDirectedAccountsTab(container, user) {
   let page = 1
   let accounts = []
   let members = []
+  let memberFilterQuery = ''
   const selectedIds = new Set()
   let rtTimer = null
 
@@ -73,9 +83,21 @@ export function renderDirectedAccountsTab(container, user) {
   const tableWrap = h('div', { style: 'margin-top:10px;' })
   const pagerWrap = h('div', { style: 'margin-top:10px;' })
 
+  const memberSearchInput = h('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: 'Gõ tên / mã / role để lọc…',
+    'aria-label': 'Gõ để lọc danh sách người nhận',
+    style: 'min-width:190px;max-width:240px;',
+    oninput: (e) => {
+      memberFilterQuery = e.target.value.trim().toLowerCase()
+      renderMemberOptions()
+    },
+  })
+
   const memberSelect = h('select', {
     class: 'input',
-    style: 'min-width:240px;max-width:340px;',
+    style: 'min-width:240px;max-width:360px;',
     'aria-label': 'Chọn người nhận acc chỉ định',
   })
 
@@ -89,16 +111,46 @@ export function renderDirectedAccountsTab(container, user) {
     'Giao acc đã chọn'
   )
 
+  function getFilteredMembers() {
+    if (!memberFilterQuery) return members
+    return members.filter((m) => {
+      const hay = [m.name, m.code, m.role, m.team_name, m.subgroup_name]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return hay.includes(memberFilterQuery)
+    })
+  }
+
   function renderMemberOptions() {
-    memberSelect.replaceChildren(
-      h('option', { value: '' }, '-- Chọn người nhận (tất cả mọi người) --'),
-      ...members.map((m) => {
-        const labelParts = [m.name || m.code || m.id]
-        if (m.code && m.name) labelParts.push(`(${m.code})`)
-        if (m.role) labelParts.push(`• ${m.role}`)
-        return h('option', { value: m.id }, labelParts.join(' '))
-      })
-    )
+    const prevSelected = memberSelect.value
+    const filtered = getFilteredMembers()
+
+    const options = [
+      h(
+        'option',
+        { value: '' },
+        filtered.length
+          ? `-- Chọn người nhận (${filtered.length} tài khoản) --`
+          : '-- Không tìm thấy tài khoản khớp --'
+      ),
+      ...filtered.map((m) => h('option', { value: String(m.id) }, formatMemberLabel(m))),
+    ]
+
+    // Giữ lại lựa chọn hiện tại nếu đang chọn nhưng bị lọc khuất
+    if (prevSelected && !filtered.some((m) => String(m.id) === prevSelected)) {
+      const found = members.find((m) => String(m.id) === prevSelected)
+      if (found) {
+        options.splice(1, 0, h('option', { value: String(found.id) }, `${formatMemberLabel(found)} (đang chọn)`))
+      }
+    }
+
+    memberSelect.replaceChildren(...options)
+    if (prevSelected) {
+      memberSelect.value = prevSelected
+    } else if (filtered.length === 1 && memberFilterQuery) {
+      memberSelect.value = String(filtered[0].id)
+    }
   }
 
   function renderAddForm() {
@@ -258,7 +310,7 @@ export function renderDirectedAccountsTab(container, user) {
       return toast('Hãy chọn ít nhất 1 acc chỉ định.', 'err')
     }
     if (!targetUserId) {
-      return toast('Hãy chọn người nhận acc.', 'err')
+      return toast('Hãy chọn tài khoản người nhận.', 'err')
     }
 
     assignBtn.disabled = true
@@ -280,12 +332,15 @@ export function renderDirectedAccountsTab(container, user) {
 
   function renderAssignBar() {
     assignBar.replaceChildren(
-      h('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+      h(
+        'div',
+        { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
         h('span', { style: 'font-size:12.5px;font-weight:700;' }, `Đã chọn: ${selectedIds.size} acc`),
+        memberSearchInput,
         memberSelect,
         assignBtn
       ),
-      h('span', { class: 'muted', style: 'font-size:12px;' }, 'Có thể giao cho bất kỳ người dùng nào trong hệ thống')
+      h('span', { class: 'muted', style: 'font-size:12px;' }, 'Giao được cho bất kỳ tài khoản nào')
     )
   }
 

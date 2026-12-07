@@ -36,8 +36,8 @@ export async function importUsers(rows) {
   const out = { created: [], errors: [] }
   for (const part of chunks(rows)) {
     const res = await rpcAuthed('admin_import_users', { p_rows: part })
-    out.created.push(...res.created)
-    out.errors.push(...res.errors)
+    out.created.push(...(res?.created || []))
+    out.errors.push(...(res?.errors || []))
   }
   return out
 }
@@ -82,7 +82,7 @@ export async function importAccounts(rows) {
 }
 
 // ----- Kho Acc Chỉ Định (isassigned = true) -----
-export const listDirectedAccounts = (dateStr, opts = {}) => {
+export const listDirectedAccounts = (dateStr = null, opts = {}) => {
   const {
     limit = 100,
     offset = 0,
@@ -106,17 +106,18 @@ export const listAssignableMembers = (q = '') =>
     p_q: q || null,
   })
 
-export const assignDirectedAccounts = (accountIds, memberId) =>
+export const assignDirectedAccounts = (accountIds, targetUserId, adminCode = null) =>
   rpcAuthed('admin_assign_directed_accounts', {
     p_account_ids: accountIds,
-    p_member_id: memberId,
+    p_target_user_id: targetUserId,
+    p_admin_code: adminCode,
   })
 
 export async function createDirectedAccounts(rows) {
   let inserted = 0
   for (const part of chunks(rows)) {
-    const res = await rpcAuthed('admin_create_directed_accounts', { p_rows: part })
-    inserted += Number(res?.inserted) || 0
+    const res = await rpcAuthed('admin_create_directed_accounts', { p_items: part })
+    inserted += Number(typeof res === 'number' ? res : res?.inserted) || 0
   }
   return { inserted }
 }
@@ -178,8 +179,12 @@ export const getSubgroupProgressReport = (kpiDate = null) =>
   rpcAuthed('get_subgroup_progress_report', kpiDate ? { p_kpi_date: kpiDate } : {})
 
 // ----- Rà soát vote & Tick Check -----
-export const getSubgroupReviewQueue = (status = 'all') =>
-  rpcAuthed('get_subgroup_review_queue', { p_status: status })
+export const getSubgroupReviewQueue = (status = 'all', kpiDate = null, samplePct = null) =>
+  rpcAuthed('get_subgroup_review_queue', {
+    p_status: status,
+    ...(kpiDate ? { p_kpi_date: kpiDate } : {}),
+    ...(samplePct != null ? { p_sample_pct: samplePct } : {}),
+  })
 
 export const reviewVoteAssignment = (assignmentId, status, note = null) =>
   rpcAuthed('review_vote_assignment', {
