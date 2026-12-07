@@ -1,3 +1,6 @@
+export function normalizeSecretInput(input) {
+  return extractSecret(input)
+}
 function extractSecret(input) {
   const raw = String(input || '').trim()
   if (!raw) return ''
