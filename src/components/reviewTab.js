@@ -2,6 +2,7 @@ import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
+import { normalizeSecretInput, generateTOTP } from '../utils/totp.js'
 
 const STATUS_LABELS = {
   pending: 'Chưa check',
@@ -23,6 +24,7 @@ function formatViShortDate(isoDate) {
 export function renderReviewTab(container, user) {
   let alive = true
   let filterStatus = 'pending'
+  let sortBy = 'newest' // 'newest' | 'oldest' | 'member'
   let selectedDate = getVnDateString(0)
   let rows = []
   let seq = 0
@@ -109,6 +111,22 @@ export function renderReviewTab(container, user) {
     h('option', { value: 'missing' }, 'Sót / Mất vote')
   )
 
+  const sortSelect = h(
+    'select',
+    {
+      class: 'input',
+      style: 'max-width: 210px;',
+      'aria-label': 'Sắp xếp danh sách rà soát',
+      onchange: (e) => {
+        sortBy = e.target.value
+        renderTable()
+      },
+    },
+    h('option', { value: 'newest', selected: true }, 'Mới nhất'),
+    h('option', { value: 'oldest' }, 'Cũ nhất'),
+    h('option', { value: 'member' }, 'Sắp xếp theo member')
+  )
+
   const refreshBtn = h('button', { type: 'button', class: 'btn', onclick: () => load() }, 'Làm mới')
 
   const wrap = h(
@@ -134,6 +152,7 @@ export function renderReviewTab(container, user) {
         yesterdayBtn,
         dateInput,
         filterSelect,
+        sortSelect,
         refreshBtn
       )
     ),
@@ -141,6 +160,37 @@ export function renderReviewTab(container, user) {
     listWrap
   )
   container.append(wrap)
+
+  function getSortedRows(list) {
+    const arr = [...(list || [])]
+    const getTime = (item) => {
+      const t = item?.completed_at ? new Date(item.completed_at).getTime() : 0
+      return Number.isNaN(t) ? 0 : t
+    }
+
+    if (sortBy === 'oldest') {
+      return arr.sort((a, b) => getTime(a) - getTime(b))
+    }
+
+    if (sortBy === 'member') {
+      return arr.sort((a, b) => {
+        const nameA = String(a.voter_name || '').trim()
+        const nameB = String(b.voter_name || '').trim()
+        const keyA = String(a.voter_id || nameA)
+        const keyB = String(b.voter_id || nameB)
+
+        if (keyA !== keyB) {
+          const byName = nameA.localeCompare(nameB, 'vi', { sensitivity: 'base' })
+          if (byName !== 0) return byName
+          return keyA.localeCompare(keyB)
+        }
+
+        return getTime(b) - getTime(a)
+      })
+    }
+
+    return arr.sort((a, b) => getTime(b) - getTime(a))
+  }
 
   function copyText(text, label = 'Đã sao chép') {
     if (!text) return
@@ -206,7 +256,6 @@ export function renderReviewTab(container, user) {
         { id: 'mat', label: 'Mất vote' },
       ]
 
-      const radioInputs = []
       const choiceCards = []
 
       const syncChoiceUi = () => {
@@ -232,7 +281,6 @@ export function renderReviewTab(container, user) {
             syncChoiceUi()
           },
         })
-        radioInputs.push(radio)
 
         const card = h(
           'label',
@@ -270,7 +318,205 @@ export function renderReviewTab(container, user) {
         'Copy tất cả'
       )
 
+      // --- Khối 2FA TOTP ---
+      const rawSecret =
+        item.totp_secret ||
+        (extraInfo && !secretOrPass ? extraInfo : '') ||
+        ''
+      const initialSecret = normalizeSecretInput(rawSecret)
+      const hasSavedSecret = Boolean(initialSecret)
+      let expanded2FA = hasSavedSecret
+      let isEditingSecret = !hasSavedSecret
+
+      const secretInput = h('input', {
+        class: 'input',
+        type: 'text',
+        value: initialSecret,
+        placeholder: 'Dán Secret 2FA (hoặc otpauth://)…',
+        autocomplete: 'off',
+        style:
+          'flex:1;min-width:0;height:30px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:0 8px;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:6px;',
+      })
+
+      const otpCodeEl = h(
+        'strong',
+        {
+          style:
+            'font-size:15px;letter-spacing:2px;font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;',
+        },
+        '------'
+      )
+
+      const otpSecEl = h(
+        'span',
+        {
+          style: 'font-size:12px;font-variant-numeric:tabular-nums;color:#64748b;',
+        },
+        ''
+      )
+
+      const refreshOtpBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          title: 'Làm mới mã 2FA ngay',
+          style: 'padding:3px 7px;font-size:12px;line-height:1.2;',
+          onclick: async () => {
+            await refreshOtp()
+            if (/^\d{6,}$/.test(otpCodeEl.textContent)) {
+              toast('Đã làm mới mã 2FA', 'ok')
+            }
+          },
+        },
+        '↻'
+      )
+
+      const copyOtpBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          style: 'padding:4px 9px;font-size:11.5px;',
+          onclick: () => {
+            const code = otpCodeEl.textContent
+            if (!/^\d{6,}$/.test(code)) {
+              toast('Chưa có mã 2FA hợp lệ', 'err')
+              return
+            }
+            copyText(code, `Đã copy mã ${code}`)
+            copyOtpBtn.textContent = 'Đã chép'
+            setTimeout(() => {
+              if (copyOtpBtn.isConnected) copyOtpBtn.textContent = 'Copy'
+            }, 1500)
+          },
+        },
+        'Copy'
+      )
+
+      const clearOtpBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          style: 'padding:4px 9px;font-size:11.5px;',
+          onclick: () => {
+            secretInput.value = ''
+            otpCodeEl.textContent = '------'
+            otpSecEl.textContent = ''
+            secretInput.focus()
+          },
+        },
+        'Xóa'
+      )
+
+      const editKeyBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          title: 'Sửa Secret Key 2FA',
+          style: 'padding:4px 9px;font-size:11.5px;',
+          onclick: () => {
+            isEditingSecret = !isEditingSecret
+            inputRow.style.display = isEditingSecret ? 'flex' : 'none'
+            editKeyBtn.textContent = isEditingSecret ? 'Ẩn key' : 'Sửa key'
+            if (isEditingSecret) secretInput.focus()
+          },
+        },
+        isEditingSecret ? 'Ẩn key' : 'Sửa key'
+      )
+
+      const inputRow = h(
+        'div',
+        {
+          style: `display:${isEditingSecret ? 'flex' : 'none'};align-items:center;gap:6px;`,
+        },
+        secretInput,
+        clearOtpBtn
+      )
+
+      async function refreshOtp() {
+        if (!expanded2FA) return
+        const clean = normalizeSecretInput(secretInput.value)
+        if (!clean) {
+          otpCodeEl.textContent = '------'
+          otpSecEl.textContent = ''
+          return
+        }
+        try {
+          const { code, remaining } = await generateTOTP(clean)
+          otpCodeEl.textContent = code
+          if (code === '------') {
+            otpSecEl.style.color = '#dc2626'
+            otpSecEl.textContent = 'Key lỗi'
+          } else {
+            otpSecEl.style.color = remaining <= 5 ? '#dc2626' : '#64748b'
+            otpSecEl.textContent = `(${remaining}s)`
+          }
+        } catch {
+          otpCodeEl.textContent = '------'
+          otpSecEl.style.color = '#dc2626'
+          otpSecEl.textContent = 'Lỗi'
+        }
+      }
+
+      secretInput.addEventListener('input', refreshOtp)
+
+      let otpTimer = null
+      function stopOtpTimer() {
+        if (otpTimer) {
+          clearInterval(otpTimer)
+          otpTimer = null
+        }
+      }
+      function startOtpTimer() {
+        stopOtpTimer()
+        refreshOtp()
+        otpTimer = setInterval(refreshOtp, 1000)
+      }
+
+      const panel2FA = h(
+        'div',
+        {
+          style: `display:${expanded2FA ? 'flex' : 'none'};flex-direction:column;gap:7px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;`,
+        },
+        inputRow,
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' },
+          h('div', { style: 'display:flex;align-items:center;gap:6px;' }, otpCodeEl, otpSecEl, refreshOtpBtn),
+          h('div', { style: 'display:flex;align-items:center;gap:6px;' }, editKeyBtn, copyOtpBtn)
+        )
+      )
+
+      const toggle2FABtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          style: 'padding:4px 10px;font-size:12px;',
+          onclick: () => {
+            expanded2FA = !expanded2FA
+            panel2FA.style.display = expanded2FA ? 'flex' : 'none'
+            toggle2FABtn.textContent = expanded2FA ? '🔐 2FA ▴' : '🔐 2FA ▾'
+            if (expanded2FA) {
+              startOtpTimer()
+              if (isEditingSecret && !secretInput.value.trim()) secretInput.focus()
+            } else {
+              stopOtpTimer()
+            }
+          },
+        },
+        expanded2FA ? '🔐 2FA ▴' : '🔐 2FA ▾'
+      )
+
+      if (expanded2FA) {
+        startOtpTimer()
+      }
+
       const close = (result) => {
+        stopOtpTimer()
         overlay.remove()
         resolve(result)
       }
@@ -322,7 +568,13 @@ export function renderReviewTab(container, user) {
             buildInfoRow('Mật khẩu / 2FA', secretOrPass, true),
             extraInfo ? buildInfoRow('Thông tin bổ sung', extraInfo, true) : null
           ),
-          h('div', { style: 'display:flex;justify-content:flex-end;' }, copyAllBtn),
+          h(
+            'div',
+            { style: 'display:flex;justify-content:flex-end;gap:6px;align-items:center;flex-wrap:wrap;' },
+            toggle2FABtn,
+            copyAllBtn
+          ),
+          panel2FA,
           h(
             'div',
             { style: 'border-top:1px solid #e2e8f0;padding-top:10px;' },
@@ -400,8 +652,10 @@ export function renderReviewTab(container, user) {
       return
     }
 
+    const sortedRows = getSortedRows(rows)
     const tbody = h('tbody')
-    for (const r of rows) {
+
+    for (const r of sortedRows) {
       const doneTime = r.completed_at ? new Date(r.completed_at).toLocaleString('vi-VN') : ''
       const badgeColor =
         r.check_status === 'verified'
@@ -484,11 +738,11 @@ export function renderReviewTab(container, user) {
       const data = await rpcAuthed('get_subgroup_review_queue', {
         p_status: filterStatus,
         p_kpi_date: selectedDate,
-        p_sample_pct: 10, // xóa dòng này nếu muốn giữ mẫu 20%
+        p_sample_pct: 10,
       })
       if (!alive || my !== seq) return
       rows = data || []
-      statusLine.textContent = `Ngày ${selectedDate} — Hiển thị ${rows.length} lượt vote.`
+      statusLine.textContent = `Ngày ${selectedDate} — Hiển thị ${rows.length} lượt vote (mẫu 5%).`
       statusLine.className = 'notice'
       renderTable()
     } catch (err) {
