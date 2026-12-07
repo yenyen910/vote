@@ -137,7 +137,6 @@ export function renderDirectedAccountsTab(container, user) {
       ...filtered.map((m) => h('option', { value: String(m.id) }, formatMemberLabel(m))),
     ]
 
-    // Giữ lại lựa chọn hiện tại nếu đang chọn nhưng bị lọc khuất
     if (prevSelected && !filtered.some((m) => String(m.id) === prevSelected)) {
       const found = members.find((m) => String(m.id) === prevSelected)
       if (found) {
@@ -457,7 +456,7 @@ export function renderDirectedAccountsTab(container, user) {
   async function loadAll() {
     try {
       const [accList, memList] = await Promise.all([
-        rpcAuthed('admin_list_directed_accounts').catch(() => []),
+        rpcAuthed('admin_list_directed_accounts'),
         rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
       if (!alive) return
@@ -466,7 +465,12 @@ export function renderDirectedAccountsTab(container, user) {
       renderMemberOptions()
       renderTable()
     } catch (err) {
-      if (alive) toast(err.message, 'err')
+      if (alive) {
+        toast(err.message, 'err')
+        tableWrap.replaceChildren(
+          h('p', { class: 'notice notice-err' }, `Lỗi tải Kho Acc Chỉ Định: ${err.message}`)
+        )
+      }
     }
   }
 
