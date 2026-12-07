@@ -341,13 +341,13 @@ export function createPersonalSection({ onStateChange }) {
     const pass = getDisplayPass(it)
     const isBusy = busy.has(it.id)
 
-    // Dùng chung kiểu card với khung chung nhưng chỉ gồm Tên [Copy], Pass [Copy], [Done]
     const baseCard = accountCard(
       {
-        id: it.id,
-        type: it.mode === 'alias' ? 'alias' : it.type,
+        ...it,
         identifier: '',
         secret_ref: '',
+        password: '',
+        totp_secret: '',
       },
       {
         busy: isBusy,
@@ -355,37 +355,57 @@ export function createPersonalSection({ onStateChange }) {
       },
     )
 
-    const nameRow = h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' },
-      h('strong', {}, name || '—'),
+    // Xóa các phần 2FA / lỗi / xóa / nội dung mặc định dư nếu có
+    baseCard
+      .querySelectorAll('[data-error-btn], [data-delete-btn], .totp-box, .acc-2fa, .acc-id, .acc-secret')
+      .forEach((n) => n.remove())
+
+    const nameRow = h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;' },
+      h(
+        'strong',
+        { style: 'font-size:14px;color:#0f172a;word-break:break-all;' },
+        name || 'Tài khoản không tên'
+      ),
       name
-        ? h('button', {
-            type: 'button',
-            class: 'btn btn-ghost btn-xs',
-            onclick: () => copyText(name, 'Đã sao chép tên'),
-          }, 'Copy')
-        : null,
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              onclick: () => copyText(name, 'Đã sao chép tên'),
+            },
+            'Copy'
+          )
+        : null
     )
 
     const passRow = pass
-      ? h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;' },
+      ? h(
+          'div',
+          { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;' },
           h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Pass: ${pass}`),
-          h('button', {
-            type: 'button',
-            class: 'btn btn-ghost btn-xs',
-            onclick: () => copyText(pass, 'Đã sao chép pass'),
-          }, 'Copy'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              onclick: () => copyText(pass, 'Đã sao chép pass'),
+            },
+            'Copy'
+          )
         )
       : null
 
-    const infoSlot = baseCard.querySelector('.acc-id, .card-title, h4, strong') || baseCard.firstElementChild
-    if (infoSlot) {
-      infoSlot.replaceWith(h('div', {}, nameRow, passRow))
-    } else {
-      baseCard.prepend(h('div', {}, nameRow, passRow))
-    }
+    const infoBlock = h('div', { class: 'personal-active-info' }, nameRow, passRow)
+    const doneBtn = baseCard.querySelector('button.btn-primary, [data-done-btn]')
 
-    // Loại bỏ nút báo lỗi/xóa/2FA dư nếu accountCard có render thêm
-    baseCard.querySelectorAll('[data-error-btn], [data-delete-btn], .totp-box, .acc-2fa').forEach((n) => n.remove())
+    if (doneBtn && doneBtn.parentElement) {
+      doneBtn.parentElement.insertBefore(infoBlock, doneBtn)
+    } else {
+      baseCard.prepend(infoBlock)
+    }
 
     return baseCard
   }

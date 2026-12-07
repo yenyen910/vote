@@ -202,3 +202,6 @@ export const checkVoteSession = () => rpcAuthed('check_vote_session')
 
 // Tên team và subgroup để kiểm tra CSV trước khi nhập -> { teams: [...], subgroups: [{ team, subgroup }] }
 export const listSubgroupNames = () => rpcAuthed('admin_list_subgroup_names')
+
+export const moveAccountToDirected = (accountId) =>
+  rpcAuthed('admin_move_account_to_directed', { p_account_id: accountId })

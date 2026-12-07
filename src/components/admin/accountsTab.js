@@ -27,7 +27,7 @@ async function getCachedSettings(force = false) {
 
   settingsInFlight = (async () => {
     try {
-      const s = await getSettings()
+      const s = await getSettings(force)
       cachedSettings = s
       cachedSettingsAt = Date.now()
       return s
@@ -283,6 +283,7 @@ export function renderAccountsTab(el) {
   let searchTimer = null
 
   const selectedIds = new Set()
+  const movingIds = new Set()
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
   const dateBar = h('div', {
@@ -305,7 +306,6 @@ export function renderAccountsTab(el) {
     },
   })
 
-  // Tải toàn bộ danh sách của ngày đang chọn chỉ khi Xuất CSV hoặc Import CSV
   async function fetchAllAccountsForDate() {
     const pageSize = 500
     let offset = 0
@@ -621,7 +621,6 @@ export function renderAccountsTab(el) {
   )
   const box = h('div', { class: 'table-wrap' })
 
-  // Thanh phân trang 100 acc/trang
   const prevPageBtn = h('button', {
     type: 'button',
     class: 'btn btn-ghost btn-sm',
@@ -1009,7 +1008,9 @@ export function renderAccountsTab(el) {
         if (res?.errors?.length) {
           errors.push(...res.errors.map((e) => (typeof e === 'string' ? e : e.error || 'Lỗi thêm mới')))
         }
-        insertedCount = Number(res?.inserted ?? (newRowsToInsert.length - (res?.errors?.length || 0)))
+        insertedCount = Number(
+          res?.inserted ?? res?.created ?? (newRowsToInsert.length - (res?.errors?.length || 0)),
+        )
       }
 
       await broadcastBoardChanged('accounts')
@@ -1093,14 +1094,32 @@ export function renderAccountsTab(el) {
           totalCount = srvTotal
           rows = rawItems.slice(0, ACCOUNTS_PER_PAGE)
         } else {
-          // Fallback nếu RPC chưa trả total_count
           totalCount = rawItems.length
-          rows = rawItems.slice(offset, offset + ACCOUNTS_PER_PAGE)
+          rows = rawItems.slice(0, ACCOUNTS_PER_PAGE)
         }
 
         const maxPage = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
         if (page > maxPage) {
           page = maxPage
+          const retryOffset = (page - 1) * ACCOUNTS_PER_PAGE
+          const retryRes = await listAccounts(f.date, {
+            limit: ACCOUNTS_PER_PAGE,
+            offset: retryOffset,
+            q: f.q,
+            type: f.type,
+            state: f.state,
+          })
+          if (!alive) return
+
+          const retryItems = Array.isArray(retryRes) ? retryRes : (retryRes?.items || retryRes?.rows || [])
+          const retryTotal = Array.isArray(retryRes)
+            ? Number(retryItems[0]?.total_count)
+            : Number(retryRes?.total_count ?? retryRes?.total)
+
+          if (Number.isFinite(retryTotal) && retryTotal >= 0) {
+            totalCount = retryTotal
+          }
+          rows = retryItems.slice(0, ACCOUNTS_PER_PAGE)
         }
 
         const validIds = new Set(rows.map((r) => r.id))
@@ -1338,6 +1357,32 @@ export function renderAccountsTab(el) {
     )
   }
 
+  async function moveToDirected(a) {
+    if (!a?.id || movingIds.has(a.id)) return
+    movingIds.add(a.id)
+    renderTable()
+    try {
+      await updateAccount(a.id, {
+        type: a.type,
+        identifier: a.identifier,
+        secret_ref: a.secret_ref ?? '',
+        totp_secret: normalizeTotpSecret(a.totp_secret || '') || null,
+        status: a.status ?? 'available',
+        cooldown_hours: String(a.cooldown_hours ?? defaultHours),
+        isassigned: true,
+      })
+      selectedIds.delete(a.id)
+      await broadcastBoardChanged('accounts')
+      toast(`Đã chuyển "${a.identifier}" qua Kho Acc Chỉ Định.`, 'ok')
+      await load()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      movingIds.delete(a.id)
+      if (alive) renderTable()
+    }
+  }
+
   function applyFilterAndSort(source) {
     const filtered = source.filter((a) => {
       if (f.type && a.type !== f.type) return false
@@ -1440,6 +1485,8 @@ export function renderAccountsTab(el) {
           },
         })
 
+        const isMoving = movingIds.has(a.id)
+
         return h('tr', {},
           h('td', {}, rowCb),
           h('td', {}, typeBadge(a.type)),
@@ -1451,9 +1498,18 @@ export function renderAccountsTab(el) {
           h('td', { class: 'row-actions' },
             h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
             h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
-            h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(a) }, 'Xóa'))
-        )
-      }))))
+            h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(a) }, 'Xóa'),
+            h('button', {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm',
+              disabled: isMoving,
+              title: 'Chuyển qua Kho Acc Chỉ Định',
+              'aria-label': `Chuyển ${a.identifier} qua Kho Acc Chỉ Định`,
+              onclick: () => moveToDirected(a),
+            }, isMoving ? '…' : '->')
+          ))
+      }))
+    ))
   }
 
   async function remove(a) {
