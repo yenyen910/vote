@@ -484,7 +484,7 @@ export function renderReviewTab(container, user) {
       const data = await rpcAuthed('get_subgroup_review_queue', {
         p_status: filterStatus,
         p_kpi_date: selectedDate,
-        p_sample_pct: 5, // xóa dòng này nếu muốn giữ mẫu 20%
+        p_sample_pct: 10, // xóa dòng này nếu muốn giữ mẫu 20%
       })
       if (!alive || my !== seq) return
       rows = data || []
