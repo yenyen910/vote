@@ -2,6 +2,7 @@ import { renderShell } from '../components/appShell.js'
 import { renderMemberArea } from '../components/memberArea.js'
 import { mountTabs } from '../components/tabs.js'
 import { renderAccountsTab } from '../components/admin/accountsTab.js'
+import { renderDirectedAccountsTab } from '../components/admin/directedAccountsTab.js'
 import { renderMembersTab } from '../components/admin/membersTab.js'
 import { renderSettingsTab } from '../components/admin/settingsTab.js'
 import { renderStormPanel } from '../components/admin/stormPanel.js'
@@ -22,15 +23,16 @@ function renderStormTab(container, user) {
   })
 }
 
-// Admin = mọi thứ của member + Kho tài khoản + Quản lý Team/Subgroup/KPI + Rà soát vote + Bão Vote.
+// Admin = mọi thứ của member + Kho tài khoản + Kho Acc Chỉ Định + Quản lý Team/Subgroup/KPI + Rà soát vote + Bão Vote.
 export function renderAdmin(root, user, onLogout) {
-  const { main } = renderShell(root, user, onLogout, [
+  const { main, cleanup } = renderShell(root, user, onLogout, [
     { label: 'Thành viên', onClick: () => tabs.open('members') },
     { label: 'Cài đặt', onClick: () => tabs.open('settings') },
   ])
   const tabs = mountTabs(main, [
     { id: 'work', label: 'Việc của tôi', render: renderMemberArea },
     { id: 'accounts', label: 'Kho tài khoản', render: renderAccountsTab },
+    { id: 'directed', label: 'Kho Acc Chỉ Định', render: renderDirectedAccountsTab },
     ...(TEAM_UI ? [
       { id: 'teams', label: 'Quản lý Team', render: renderTeamsTab },
       { id: 'subgroups', label: 'Nhóm nhỏ & KPI', render: renderSubgroupsTab },
@@ -40,5 +42,9 @@ export function renderAdmin(root, user, onLogout) {
     { id: 'members', label: 'Thành viên', render: renderMembersTab, hidden: true },
     { id: 'settings', label: 'Cài đặt', render: renderSettingsTab, hidden: true },
   ], user)
-  return tabs.stop
+
+  return () => {
+    tabs.stop?.()
+    cleanup?.()
+  }
 }

@@ -40,12 +40,14 @@ export function renderShell(root, user, onLogout, menu = []) {
       menu.length ? h('hr', { class: 'menu-sep' }) : null,
       item('Đăng xuất', handleLogout, 'menu-danger')].filter(Boolean))
 
-  const roleText = ROLE_LABELS[user.role] || (user.is_reviewer ? 'Rà soát vote' : 'Member')
-  const groupTag = [user.team_name, user.subgroup_name].filter(Boolean).join(' • ')
+  const displayName = String(user?.name || '').trim()
+  const avatarChar = (displayName.charAt(0) || '?').toUpperCase()
+  const roleText = ROLE_LABELS[user?.role] || (user?.is_reviewer ? 'Rà soát vote' : 'Member')
+  const groupTag = [user?.team_name, user?.subgroup_name].filter(Boolean).join(' • ')
 
   const btn = h('button', { class: 'who-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (pop.hidden ? open() : close()) },
-    h('span', { class: 'avatar' }, user.name.trim().charAt(0).toUpperCase()),
-    h('span', { class: 'who-name' }, user.name),
+    h('span', { class: 'avatar' }, avatarChar),
+    h('span', { class: 'who-name' }, displayName || 'Tài khoản'),
     groupTag ? h('span', { class: 'role-tag', style: 'background:#eef2ff; color:#283365;' }, groupTag) : null,
     h('span', { class: 'role-tag' }, roleText),
     h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
