@@ -153,7 +153,6 @@ export function renderSubgroupsTab(container, user) {
             selectedSubgroupFilter = 'ALL'
             memberPage = 1
             rerenderFilteredViews()
-            loadMembersOnly()
           },
         },
         `Tất cả (${totalSubgroups})`
@@ -170,7 +169,6 @@ export function renderSubgroupsTab(container, user) {
               selectedSubgroupFilter = 'ALL'
               memberPage = 1
               rerenderFilteredViews()
-              loadMembersOnly()
             },
           },
           `${t.name} (${countInTeam})`
@@ -676,19 +674,14 @@ export function renderSubgroupsTab(container, user) {
       return true
     })
 
-    const hasServerPaging = totalMembersCount > members.length
-    const totalFiltered = hasServerPaging && !q && selectedSubgroupFilter === 'ALL' && selectedTeamFilter === 'ALL'
-      ? totalMembersCount
-      : filteredAssignable.length
+    const totalFiltered = filteredAssignable.length
     const totalPages = Math.max(1, Math.ceil(totalFiltered / MEMBERS_PER_PAGE))
     if (memberPage > totalPages) memberPage = totalPages
 
-    const pagedMembers = hasServerPaging
-      ? filteredAssignable.slice(0, MEMBERS_PER_PAGE)
-      : filteredAssignable.slice(
-          (memberPage - 1) * MEMBERS_PER_PAGE,
-          memberPage * MEMBERS_PER_PAGE
-        )
+    const pagedMembers = filteredAssignable.slice(
+      (memberPage - 1) * MEMBERS_PER_PAGE,
+      memberPage * MEMBERS_PER_PAGE
+    )
 
     const pillStyle = (active) =>
       active
@@ -709,7 +702,7 @@ export function renderSubgroupsTab(container, user) {
             renderMemberAssignment()
           },
         },
-        `Tất cả (${totalFiltered})`
+        `Tất cả (${assignableBase.length})`
       ),
       ...subgroupNames.map((sgName) => {
         const cnt = assignableBase.filter(
@@ -757,11 +750,8 @@ export function renderSubgroupsTab(container, user) {
         memberPage = 1
         clearTimeout(searchTimer)
         searchTimer = setTimeout(() => {
-          if (alive) {
-            renderMemberAssignment()
-            loadMembersOnly()
-          }
-        }, 300)
+          if (alive) renderMemberAssignment()
+        }, 200)
       },
     })
 
@@ -867,7 +857,6 @@ export function renderSubgroupsTab(container, user) {
           if (memberPage <= 1) return
           memberPage -= 1
           renderMemberAssignment()
-          loadMembersOnly()
         },
       },
       '« Trang trước'
@@ -883,7 +872,6 @@ export function renderSubgroupsTab(container, user) {
           if (memberPage >= totalPages) return
           memberPage += 1
           renderMemberAssignment()
-          loadMembersOnly()
         },
       },
       'Trang sau »'
@@ -898,7 +886,7 @@ export function renderSubgroupsTab(container, user) {
       h(
         'span',
         { class: 'muted', style: 'font-size:12.5px;' },
-        `Tối đa ${MEMBERS_PER_PAGE} thành viên / trang • Tổng ${totalFiltered} thành viên`
+        `Tối đa ${MEMBERS_PER_PAGE} thành viên / trang • Hiển thị ${filteredAssignable.length} thành viên`
       ),
       h(
         'div',
@@ -961,35 +949,12 @@ export function renderSubgroupsTab(container, user) {
     }
   }
 
-  async function loadMembersOnly() {
-    try {
-      const offset = (memberPage - 1) * MEMBERS_PER_PAGE
-      const userRes = await rpcAuthed('admin_list_users', {
-        p_limit: MEMBERS_PER_PAGE,
-        p_offset: offset,
-        p_q: memberSearchQuery.trim() || null,
-      })
-      if (!alive) return
-      const normalized = normalizeUsersPayload(userRes)
-      members = normalized.list
-      totalMembersCount = normalized.total
-      renderMemberAssignment()
-    } catch {
-      // Giữ danh sách hiện tại nếu RPC chưa hỗ trợ tham số mới
-    }
-  }
-
   async function load() {
     const version = ++loadVersion
     try {
-      const offset = (memberPage - 1) * MEMBERS_PER_PAGE
       const [teamList, userRes, kpiRows, memberRows] = await Promise.all([
         rpcAuthed('admin_list_teams_with_subgroups'),
-        rpcAuthed('admin_list_users', {
-          p_limit: MEMBERS_PER_PAGE,
-          p_offset: offset,
-          p_q: memberSearchQuery.trim() || null,
-        }),
+        rpcAuthed('admin_list_users'),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
         rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }),
       ])
