@@ -5,7 +5,7 @@ import { listUsers, deleteUser, updateUser, importUsers } from '../../services/a
 import { listTeams } from '../../services/teams.js'
 import { onBoardChanged } from '../../services/realtime.js'
 import { getCode } from '../../services/session.js'
-import { PAGE_SIZE, CSV_COLUMNS } from '../../config/constants.js'
+import { CSV_COLUMNS } from '../../config/constants.js'
 import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
@@ -13,61 +13,211 @@ import { tag } from '../badges.js'
 import { importMembersFromFile } from './importMembers.js'
 import { sendCodesFlow } from './sendCodes.js'
 
+const MEMBERS_PER_PAGE = 100
+const TEAMS_CACHE_TTL_MS = 60_000
+
+let cachedTeams = null
+let cachedTeamsAt = 0
+let teamsInFlight = null
+
+async function getCachedTeams(force = false) {
+  const now = Date.now()
+  if (!force && cachedTeams && now - cachedTeamsAt < TEAMS_CACHE_TTL_MS) {
+    return cachedTeams
+  }
+  if (teamsInFlight) return teamsInFlight
+
+  teamsInFlight = (async () => {
+    try {
+      const t = await listTeams().catch(() => [])
+      cachedTeams = Array.isArray(t) ? t : []
+      cachedTeamsAt = Date.now()
+      return cachedTeams
+    } finally {
+      teamsInFlight = null
+    }
+  })()
+
+  return teamsInFlight
+}
+
 export function renderMembersTab(el) {
   let alive = true
-  let users = [], teams = [], teamMap = {}, q = '', limit = PAGE_SIZE
+  let users = []
+  let totalCount = 0
+  let page = 1
+  let teams = []
+  let teamMap = {}
+  let q = ''
+  let usersInFlight = null
+  let rtTimer = null
+  let searchTimer = null
   const selected = new Set()
 
   const search = h('input', {
     class: 'input',
     type: 'search',
     placeholder: 'Tìm tên, email, mã, team…',
-    oninput: () => { q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() },
+    oninput: () => {
+      q = search.value.trim().toLowerCase()
+      page = 1
+      clearTimeout(searchTimer)
+      searchTimer = setTimeout(() => {
+        if (alive) load()
+      }, 350)
+    },
   })
+
   const target = h('select', { class: 'input', 'aria-label': 'Gửi mã cho' },
     h('option', { value: 'selected' }, 'Đã chọn'),
     h('option', { value: 'unsent' }, 'Chưa nhận mã'),
     h('option', { value: 'all' }, 'Tất cả'))
+
   const file = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: onFile })
   const summary = h('p', { class: 'muted summary' }, 'Đang tải…')
   const box = h('div', { class: 'table-wrap' })
-  const more = h('button', { class: 'btn btn-ghost more', onclick: () => { limit += PAGE_SIZE; renderTable() } }, 'Hiện thêm')
+
+  const prevPageBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    onclick: () => {
+      if (page <= 1) return
+      page -= 1
+      load()
+    },
+  }, '« Trang trước')
+
+  const pageInfoSpan = h('span', { style: 'font-size:13px;font-weight:600;' }, 'Trang 1 / 1')
+
+  const nextPageBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    onclick: () => {
+      const totalPages = Math.max(1, Math.ceil(totalCount / MEMBERS_PER_PAGE))
+      if (page >= totalPages) return
+      page += 1
+      load()
+    },
+  }, 'Trang sau »')
+
+  const paginationBar = h(
+    'div',
+    {
+      style:
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;',
+    },
+    h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Mỗi trang tối đa ${MEMBERS_PER_PAGE} nhân sự`),
+    h('div', { style: 'display:flex;align-items:center;gap:8px;' }, prevPageBtn, pageInfoSpan, nextPageBtn)
+  )
+
+  async function fetchAllUsers() {
+    const pageSize = 500
+    let offset = 0
+    const all = []
+    while (true) {
+      const res = await listUsers({ limit: pageSize, offset })
+      const chunk = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+      all.push(...chunk)
+      const srvTotal = Array.isArray(res) ? null : Number(res?.total_count ?? res?.total ?? chunk[0]?.total_count)
+      if (chunk.length < pageSize) break
+      if (Number.isFinite(srvTotal) && all.length >= srvTotal) break
+      offset += pageSize
+    }
+    return all
+  }
+
+  async function handleExportCsv() {
+    const allUsers = totalCount > users.length ? await fetchAllUsers().catch(() => users) : users
+    downloadCsv(
+      'thanh-vien.csv',
+      allUsers.map((u) => ({ ...u, team: teamMap[u.team_id] || '' })),
+      [...CSV_COLUMNS.members, 'team', 'code']
+    )
+  }
+
+  async function pickRecipients() {
+    if (target.value === 'selected') {
+      return users.filter((u) => selected.has(u.id))
+    }
+    const source = totalCount > users.length ? await fetchAllUsers().catch(() => users) : users
+    if (target.value === 'unsent') {
+      return source.filter((u) => u.mail_status !== 'sent')
+    }
+    return source
+  }
+
+  async function sendMail() {
+    const list = await pickRecipients()
+    await sendCodesFlow(list, () => load({ forceTeams: true }))
+  }
 
   el.append(
     h('div', { class: 'toolbar' },
       search,
       h('button', { class: 'btn btn-primary btn-plus', title: 'Thêm thành viên', 'aria-label': 'Thêm thành viên', onclick: openAdd }, '+'),
       h('button', { class: 'btn btn-ghost', title: 'Cột CSV: name, email, role, team, nhom (tùy chọn zalo/sđt/sdt)', onclick: () => file.click() }, 'Import CSV'),
-      h('button', { class: 'btn btn-ghost', onclick: () => downloadCsv('thanh-vien.csv', users.map((u) => ({ ...u, team: teamMap[u.team_id] || '' })), [...CSV_COLUMNS.members, 'team', 'code']) }, 'Xuất kèm mã')),
+      h('button', { class: 'btn btn-ghost', onclick: handleExportCsv }, 'Xuất kèm mã')),
     h('div', { class: 'toolbar' },
       h('span', { class: 'muted' }, 'Gửi mã qua email cho:'),
       target,
-      h('button', { class: 'btn btn-outline', onclick: () => sendMail() }, 'Gửi mã')),
-    file, summary, box, more
+      h('button', { class: 'btn btn-outline', onclick: sendMail }, 'Gửi mã')),
+    file, summary, box, paginationBar
   )
 
-  const pick = () => ({
-    selected: () => users.filter((u) => selected.has(u.id)),
-    unsent: () => users.filter((u) => u.mail_status !== 'sent'),
-    all: () => users,
-  })[target.value]()
-  const sendMail = () => sendCodesFlow(pick(), load)
-
   async function onFile() {
-    const f = file.files[0]; file.value = ''
-    if (f) await importMembersFromFile(f, users, load)
+    const f = file.files[0]
+    file.value = ''
+    if (!f) return
+    const allUsers = totalCount > users.length ? await fetchAllUsers().catch(() => users) : users
+    await importMembersFromFile(f, allUsers, () => load({ forceTeams: true }))
   }
 
-  async function load() {
-    try {
-      const [uList, tList] = await Promise.all([listUsers(), listTeams().catch(() => [])])
-      if (!alive) return
-      users = uList
-      teams = tList
-      teamMap = Object.fromEntries(teams.map((t) => [t.id, t.name]))
-      for (const id of selected) if (!users.some((u) => u.id === id)) selected.delete(id)
-      renderTable()
-    } catch (e) { toast(e.message, 'err') }
+  async function load({ forceTeams = false } = {}) {
+    if (!alive) return
+    if (usersInFlight) {
+      await usersInFlight
+      return
+    }
+
+    usersInFlight = (async () => {
+      try {
+        const offset = (page - 1) * MEMBERS_PER_PAGE
+        const [uRes, tList] = await Promise.all([
+          listUsers({ limit: MEMBERS_PER_PAGE, offset, q }),
+          getCachedTeams(forceTeams),
+        ])
+        if (!alive) return
+
+        const rawUsers = Array.isArray(uRes) ? uRes : (uRes?.items || uRes?.rows || [])
+        const srvTotal = Array.isArray(uRes)
+          ? Number(rawUsers[0]?.total_count)
+          : Number(uRes?.total_count ?? uRes?.total)
+
+        if (Number.isFinite(srvTotal) && srvTotal >= 0) {
+          totalCount = srvTotal
+          users = rawUsers.slice(0, MEMBERS_PER_PAGE)
+        } else {
+          totalCount = rawUsers.length
+          users = rawUsers.slice(offset, offset + MEMBERS_PER_PAGE)
+        }
+
+        const maxPage = Math.max(1, Math.ceil(totalCount / MEMBERS_PER_PAGE))
+        if (page > maxPage) {
+          page = maxPage
+        }
+
+        teams = tList
+        teamMap = Object.fromEntries(teams.map((t) => [t.id, t.name]))
+        for (const id of selected) if (!users.some((u) => u.id === id)) selected.delete(id)
+        renderTable()
+      } catch (e) {
+        if (alive) toast(e.message, 'err')
+      } finally {
+        usersInFlight = null
+      }
+    })()
+
+    return usersInFlight
   }
 
   function roleBadge(u) {
@@ -83,16 +233,23 @@ export function renderMembersTab(el) {
   }
 
   function renderTable() {
-    const list = users.filter((u) => {
+    const shown = users.filter((u) => {
       if (!q) return true
       const tName = teamMap[u.team_id] || ''
       return [u.name, u.email, u.code, u.zalo, u.role, tName].some((v) => (v ?? '').toLowerCase().includes(q))
     })
-    const shown = list.slice(0, limit)
+
+    const totalPages = Math.max(1, Math.ceil(totalCount / MEMBERS_PER_PAGE))
+    const startIdx = totalCount === 0 ? 0 : (page - 1) * MEMBERS_PER_PAGE + 1
+    const endIdx = Math.min(totalCount, (page - 1) * MEMBERS_PER_PAGE + shown.length)
+
     const adminCount = users.filter((u) => u.role === 'admin').length
     const leaderCount = users.filter((u) => u.role === 'leader').length
-    summary.textContent = `Tổng ${users.length} nhân sự (${adminCount} Admin, ${leaderCount} Leader, ${users.length - adminCount - leaderCount} Member).`
-    more.hidden = list.length <= limit
+    summary.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} nhân sự (Trang ${page}/${totalPages} • Trang này: ${adminCount} Admin, ${leaderCount} Leader, ${users.length - adminCount - leaderCount} Member).`
+
+    pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
+    prevPageBtn.disabled = page <= 1
+    nextPageBtn.disabled = page >= totalPages
 
     const all = h('input', {
       type: 'checkbox',
@@ -113,13 +270,13 @@ export function renderMembersTab(el) {
         h('td', {}, mailTag(u)),
         h('td', { class: 'row-actions' },
           h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openEdit(u) }, 'Sửa'),
-          u.email ? h('button', { class: 'btn btn-ghost btn-sm', onclick: () => sendCodesFlow([u], load) }, 'Gửi mã') : null,
+          u.email ? h('button', { class: 'btn btn-ghost btn-sm', onclick: () => sendCodesFlow([u], () => load({ forceTeams: true })) }, 'Gửi mã') : null,
           u.code !== getCode() ? h('button', { class: 'btn btn-ghost btn-sm btn-text-danger', onclick: () => remove(u) }, 'Xóa') : null))))))
   }
 
   async function remove(u) {
     if (!(await confirmDialog(`Xóa ${u.name}? Tài khoản họ đang giữ sẽ được trả về kho.`, 'Xóa'))) return
-    try { await deleteUser(u.id); toast('Đã xóa'); load() } catch (e) { toast(e.message, 'err') }
+    try { await deleteUser(u.id); toast('Đã xóa'); load({ forceTeams: true }) } catch (e) { toast(e.message, 'err') }
   }
 
   function openEdit(u) {
@@ -167,7 +324,7 @@ export function renderMembersTab(el) {
           })
           d.close()
           toast('Đã cập nhật thông tin nhân sự')
-          load()
+          load({ forceTeams: true })
         } catch (e) {
           const msg = e.message === 'DUPLICATE_CODE'
             ? 'Mã đăng nhập này đã có người khác sử dụng'
@@ -228,7 +385,7 @@ export function renderMembersTab(el) {
             team_id: role.value === 'admin' ? null : (team.value || null),
           }])
           if (res.errors.length) throw new Error(res.errors[0].error)
-          d.close(); load(); showNewCode(res.created[0])
+          d.close(); load({ forceTeams: true }); showNewCode(res.created[0])
         } catch (e) { toast(e.message, 'err'); save.disabled = false }
       },
     }, 'Tạo mã')
@@ -245,17 +402,22 @@ export function renderMembersTab(el) {
     const d = openDialog('Đã tạo tài khoản', h('div', {},
       h('p', {}, `Mã đăng nhập của ${u.name}:`), h('p', { class: 'bigcode' }, u.code)), [
       h('button', { class: 'btn btn-ghost', onclick: async () => toast((await copyText(u.code)) ? 'Đã sao chép mã' : 'Không sao chép được') }, 'Copy mã'),
-      u.email ? h('button', { class: 'btn btn-primary', onclick: () => { d.close(); sendCodesFlow([u], load) } }, 'Gửi qua email') : null,
+      u.email ? h('button', { class: 'btn btn-primary', onclick: () => { d.close(); sendCodesFlow([u], () => load({ forceTeams: true })) } }, 'Gửi qua email') : null,
     ])
   }
 
   const unsubRealtime = onBoardChanged(() => {
-    if (alive) load()
+    clearTimeout(rtTimer)
+    rtTimer = setTimeout(() => {
+      if (alive && !document.hidden) load({ forceTeams: true })
+    }, 1500)
   }, ['users', 'teams', 'subgroups'])
 
   load()
   return () => {
     alive = false
+    clearTimeout(rtTimer)
+    clearTimeout(searchTimer)
     unsubRealtime()
   }
 }

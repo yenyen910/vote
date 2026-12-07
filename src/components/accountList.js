@@ -12,6 +12,7 @@ import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
 
 const IDLE_TIMEOUT_SEC = 15 * 60 // 15 phút (900 giây)
+const SESSION_SYNC_INTERVAL_MS = 60_000 // Chỉ đối chiếu check_vote_session tối đa 1 lần / phút
 
 const ERROR_PRESETS = [
   'Sai mật khẩu',
@@ -62,11 +63,11 @@ export function mountAccountList(el) {
   let jitter
   let toggling = false
   let loading = false
-  let stoppingByTimeout = false
   let hasClickedStart = false
   let initialized = false
   let prevHasReadyPersonal = null
   let idleRemainingSec = 0
+  let lastSessionCheckAt = 0
   const busy = new Set()
 
   const personal = createPersonalSection({
@@ -187,36 +188,29 @@ export function mountAccountList(el) {
     sharedList.replaceChildren(...nodes)
   }
 
-  async function load() {
+  async function load({ force = false, checkSession = false } = {}) {
     if (loading) return
+    // Khi chưa bấm Bắt đầu (đã khởi tạo xong) và không ép buộc -> không bắn request thừa
+    if (initialized && !hasClickedStart && !force) return
+
     loading = true
     try {
       if (!initialized) {
         initialized = true
-        state = await getMyAccounts(activeType)
+        state = await stopSession().catch(() => getMyAccounts(activeType))
       } else {
-        const nextAccountsState = await getMyAccounts(activeType)
-        state = {
-          ...(state || {}),
-          ...(nextAccountsState || {}),
-          is_active: hasClickedStart
-            ? (typeof nextAccountsState?.is_active === 'boolean' ? nextAccountsState.is_active : true)
-            : false,
-        }
-
-        if (hasClickedStart) {
+        state = await getMyAccounts(activeType)
+        const now = Date.now()
+        if (hasClickedStart && (checkSession || now - lastSessionCheckAt >= SESSION_SYNC_INTERVAL_MS)) {
+          lastSessionCheckAt = now
           const check = await rpc('check_vote_session', { p_code: getCode() }).catch(() => null)
-          if (check && check.session_active === false) {
+          if (check && !check.session_active) {
             hasClickedStart = false
             idleRemainingSec = 0
-            state = { ...(state || {}), is_active: false }
-            await stopSession().catch(() => null)
+            state = await stopSession().catch(() => state)
             toast('Đã tự động dừng do quá 15 phút không có lượt Done nào.', 'err')
-          } else if (check && check.session_active) {
-            const serverRem = Number(check.remaining_seconds)
-            if (Number.isFinite(serverRem) && serverRem > 0) {
-              idleRemainingSec = serverRem
-            }
+          } else if (check) {
+            idleRemainingSec = Number(check.remaining_seconds || idleRemainingSec)
           }
         }
       }
@@ -232,17 +226,13 @@ export function mountAccountList(el) {
   async function handleStart() {
     if (toggling) return
     toggling = true
-    stoppingByTimeout = false
     render()
     try {
       hasClickedStart = true
       idleRemainingSec = IDLE_TIMEOUT_SEC
+      lastSessionCheckAt = Date.now()
       await rpc('start_vote_session', { p_code: getCode() }).catch(() => null)
-      const nextState = await startSession(activeType)
-      state = {
-        ...(nextState || {}),
-        is_active: true,
-      }
+      state = await startSession(activeType)
       error = ''
     } catch (e) {
       hasClickedStart = false
@@ -262,11 +252,7 @@ export function mountAccountList(el) {
       hasClickedStart = false
       idleRemainingSec = 0
       await rpc('stop_vote_session', { p_code: getCode(), p_reason: reason }).catch(() => null)
-      const nextState = await stopSession()
-      state = {
-        ...(nextState || {}),
-        is_active: false,
-      }
+      state = await stopSession()
       if (reason === 'timeout') {
         toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
       } else {
@@ -275,7 +261,6 @@ export function mountAccountList(el) {
     } catch (e) {
       toast(e.message, 'err')
     } finally {
-      stoppingByTimeout = false
       toggling = false
       render()
     }
@@ -285,18 +270,9 @@ export function mountAccountList(el) {
     busy.add(id)
     render()
     try {
-      const nextState = await completeAccount(id, activeType, totpSecret)
-      const activeFlag = nextState && typeof nextState.is_active === 'boolean' ? nextState.is_active : true
-      state = {
-        ...(state || {}),
-        ...(nextState || {}),
-        is_active: activeFlag,
-      }
-      if (activeFlag) {
-        stoppingByTimeout = false
-        idleRemainingSec = IDLE_TIMEOUT_SEC
-        updateIdleBadge(true)
-      }
+      state = await completeAccount(id, activeType, totpSecret)
+      idleRemainingSec = IDLE_TIMEOUT_SEC
+      lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
     } catch (e) {
       toast(e.message, 'err')
@@ -393,16 +369,17 @@ export function mountAccountList(el) {
   render()
 
   const ticker = setInterval(() => {
-    if (state?.personal_accounts?.length) render()
+    if (document.hidden) return
+
+    if (state?.personal_accounts?.length) {
+      personal.render(state)
+    }
 
     if (hasClickedStart && state?.is_active && idleRemainingSec > 0) {
       idleRemainingSec -= 1
       updateIdleBadge(true)
-      if (idleRemainingSec === 0 && !stoppingByTimeout) {
-        stoppingByTimeout = true
-        Promise.resolve(handleStop('timeout')).finally(() => {
-          stoppingByTimeout = false
-        })
+      if (idleRemainingSec === 0) {
+        handleStop('timeout')
       }
     }
 
@@ -410,16 +387,26 @@ export function mountAccountList(el) {
     if (nextEl) {
       const remain = countdownClock(nextEl.dataset.nextUntil)
       if (!remain) {
-        load()
+        load({ force: true })
       } else {
         nextEl.textContent = remain
       }
     }
   }, 1000)
 
+  const handleVisibility = () => {
+    if (!document.hidden && hasClickedStart) {
+      load({ force: true, checkSession: true })
+    }
+  }
+  document.addEventListener('visibilitychange', handleVisibility)
+
   const stops = [
     () => clearInterval(ticker),
-    poll(el, load, () => {
+    () => document.removeEventListener('visibilitychange', handleVisibility),
+    poll(el, () => {
+      if (!initialized || hasClickedStart) load()
+    }, () => {
       if (!state || !hasClickedStart || !state.is_active) return POLL.accounts
       const items = state.accounts || []
       return (!state.has_ready_personal && items.length < PER_MEMBER) ? POLL.accountsShort : POLL.accounts
@@ -429,7 +416,7 @@ export function mountAccountList(el) {
     stops.push(onAccountsChanged(() => {
       if (!hasClickedStart) return
       clearTimeout(jitter)
-      jitter = setTimeout(load, Math.random() * 5000)
+      jitter = setTimeout(() => load(), 1000 + Math.random() * 4000)
     }))
   }
   return () => { clearTimeout(jitter); stops.forEach((s) => s()) }

@@ -3,13 +3,41 @@ import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
 import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
-import { PAGE_SIZE, DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
+import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
 
 const MAX_DAILY_RUNS = 6
+const ACCOUNTS_PER_PAGE = 100
+const SETTINGS_CACHE_TTL_MS = 60_000
+const FALLBACK_SYNC_MS = 60_000
+
+let cachedSettings = null
+let cachedSettingsAt = 0
+let settingsInFlight = null
+
+async function getCachedSettings(force = false) {
+  const now = Date.now()
+  if (!force && cachedSettings && now - cachedSettingsAt < SETTINGS_CACHE_TTL_MS) {
+    return cachedSettings
+  }
+  if (settingsInFlight) return settingsInFlight
+
+  settingsInFlight = (async () => {
+    try {
+      const s = await getSettings()
+      cachedSettings = s
+      cachedSettingsAt = Date.now()
+      return s
+    } finally {
+      settingsInFlight = null
+    }
+  })()
+
+  return settingsInFlight
+}
 
 function normalizeTotpSecret(input) {
   const raw = String(input || '').trim()
@@ -244,7 +272,16 @@ function parseAccountCsvText(text) {
 }
 
 export function renderAccountsTab(el) {
-  let rows = [], defaultHours = DEFAULT_COOLDOWN_HOURS, limit = PAGE_SIZE
+  let rows = []
+  let totalCount = 0
+  let page = 1
+  let defaultHours = DEFAULT_COOLDOWN_HOURS
+  let alive = true
+  let listInFlight = null
+  let queuedForceSettings = false
+  let rtTimer = null
+  let searchTimer = null
+
   const selectedIds = new Set()
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
@@ -262,14 +299,39 @@ export function renderAccountsTab(el) {
       if (!datePicker.value) return
       f.date = datePicker.value
       f.storm = ''
-      limit = PAGE_SIZE
+      page = 1
       renderDateBar()
       load()
     },
   })
 
-  function exportDailyRecordsCsv() {
-    const targetList = applyFilterAndSort(rows)
+  // Tải toàn bộ danh sách của ngày đang chọn chỉ khi Xuất CSV hoặc Import CSV
+  async function fetchAllAccountsForDate() {
+    const pageSize = 500
+    let offset = 0
+    const all = []
+    while (true) {
+      const res = await listAccounts(f.date, { limit: pageSize, offset })
+      const chunk = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+      all.push(...chunk)
+      const srvTotal = Array.isArray(res) ? null : Number(res?.total_count ?? res?.total ?? chunk[0]?.total_count)
+      if (chunk.length < pageSize) break
+      if (Number.isFinite(srvTotal) && all.length >= srvTotal) break
+      offset += pageSize
+    }
+    return all
+  }
+
+  async function exportDailyRecordsCsv() {
+    toast('Đang tải toàn bộ dữ liệu ngày ' + fullDateLabel(f.date) + ' để xuất CSV…', 'ok')
+    let sourceRows = rows
+    try {
+      sourceRows = await fetchAllAccountsForDate()
+    } catch {
+      sourceRows = rows
+    }
+
+    const targetList = applyFilterAndSort(sourceRows)
     if (!targetList.length) {
       toast('Không có dữ liệu tài khoản để xuất CSV.', 'err')
       return
@@ -395,7 +457,7 @@ export function renderAccountsTab(el) {
               if (f.date === today) return
               f.date = today
               f.storm = ''
-              limit = PAGE_SIZE
+              page = 1
               renderDateBar()
               load()
             },
@@ -423,15 +485,38 @@ export function renderAccountsTab(el) {
     class: 'input',
     placeholder: 'Tìm identifier, key 2FA, người vote hoặc lỗi…',
     style: 'min-width:200px;',
-    oninput: () => { f.q = search.value.trim().toLowerCase(); limit = PAGE_SIZE; renderTable() },
+    oninput: () => {
+      f.q = search.value.trim().toLowerCase()
+      page = 1
+      clearTimeout(searchTimer)
+      searchTimer = setTimeout(() => {
+        if (alive) load()
+      }, 350)
+    },
   })
-  const type = h('select', { class: 'input', 'aria-label': 'Lọc loại', onchange: () => { f.type = type.value; limit = PAGE_SIZE; renderTable() } },
-    h('option', { value: '' }, 'Mọi loại'), ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l)))
-  const state = h('select', { class: 'input', 'aria-label': 'Lọc trạng thái', onchange: () => { f.state = state.value; limit = PAGE_SIZE; renderTable() } },
-    h('option', { value: '' }, 'Mọi trạng thái'), ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l)))
-  const stormSelect = h('select', { class: 'input', 'aria-label': 'Lọc khung Bão Vote', onchange: () => { f.storm = stormSelect.value; limit = PAGE_SIZE; renderTable() } },
-    h('option', { value: '' }, 'Mọi khung giờ'))
-  const sortSelect = h('select', { class: 'input', 'aria-label': 'Sắp xếp', onchange: () => { f.sort = sortSelect.value; limit = PAGE_SIZE; renderTable() } },
+  const type = h('select', {
+    class: 'input',
+    'aria-label': 'Lọc loại',
+    onchange: () => { f.type = type.value; page = 1; load() },
+  }, h('option', { value: '' }, 'Mọi loại'), ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l)))
+
+  const state = h('select', {
+    class: 'input',
+    'aria-label': 'Lọc trạng thái',
+    onchange: () => { f.state = state.value; page = 1; load() },
+  }, h('option', { value: '' }, 'Mọi trạng thái'), ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l)))
+
+  const stormSelect = h('select', {
+    class: 'input',
+    'aria-label': 'Lọc khung Bão Vote',
+    onchange: () => { f.storm = stormSelect.value; renderTable() },
+  }, h('option', { value: '' }, 'Mọi khung giờ'))
+
+  const sortSelect = h('select', {
+    class: 'input',
+    'aria-label': 'Sắp xếp',
+    onchange: () => { f.sort = sortSelect.value; renderTable() },
+  },
     h('option', { value: 'default' }, 'Sắp xếp: Mặc định'),
     h('option', { value: 'storm_desc' }, 'Hệ số Bão: Cao → Thấp'),
     h('option', { value: 'done_desc' }, 'Số lượt Done: Nhiều → Ít'),
@@ -535,7 +620,40 @@ export function renderAccountsTab(el) {
     summaryRight
   )
   const box = h('div', { class: 'table-wrap' })
-  const more = h('button', { class: 'btn btn-ghost more', onclick: () => { limit += PAGE_SIZE; renderTable() } }, 'Hiện thêm')
+
+  // Thanh phân trang 100 acc/trang
+  const prevPageBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    onclick: () => {
+      if (page <= 1) return
+      page -= 1
+      load()
+    },
+  }, '« Trang trước')
+
+  const pageInfoSpan = h('span', { style: 'font-size:13px;font-weight:600;' }, 'Trang 1 / 1')
+
+  const nextPageBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-ghost btn-sm',
+    onclick: () => {
+      const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
+      if (page >= totalPages) return
+      page += 1
+      load()
+    },
+  }, 'Trang sau »')
+
+  const paginationBar = h(
+    'div',
+    {
+      style:
+        'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;',
+    },
+    h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Mỗi trang tối đa ${ACCOUNTS_PER_PAGE} tài khoản`),
+    h('div', { style: 'display:flex;align-items:center;gap:8px;' }, prevPageBtn, pageInfoSpan, nextPageBtn)
+  )
 
   el.append(
     dateBar,
@@ -547,7 +665,7 @@ export function renderAccountsTab(el) {
         title: 'Cột CSV: identifier, type, secret_ref, totp_secret, cooldown_hours, status (locked/error -> tạm khóa)',
         onclick: () => file.click(),
       }, 'Import CSV')),
-    file, selectionBar, summary, box, more)
+    file, selectionBar, summary, box, paginationBar)
 
   renderDateBar()
 
@@ -810,8 +928,9 @@ export function renderAccountsTab(el) {
         return
       }
 
+      const allExisting = await fetchAllAccountsForDate().catch(() => rows)
       const existingMap = new Map()
-      for (const r of rows) {
+      for (const r of allExisting) {
         const k = normalizeIden(r.identifier)
         if (k) existingMap.set(k, r)
       }
@@ -894,7 +1013,7 @@ export function renderAccountsTab(el) {
       }
 
       await broadcastBoardChanged('accounts')
-      await load()
+      await load({ forceSettings: true })
       const skipNote = skippedCount ? ` | Bỏ qua ${skippedCount} acc đổi password` : ''
       const errMsg = errors.length ? ` | Lỗi ${errors.length} dòng: ${errors[0]}` : ''
       toast(
@@ -930,6 +1049,7 @@ export function renderAccountsTab(el) {
   }
 
   const tick = setInterval(() => {
+    if (document.hidden) return
     const now = Date.now()
     let expired = false
     for (const a of rows) if (a.state === 'cooldown' && new Date(a.available_at) <= now) { a.state = 'free'; expired = true }
@@ -937,18 +1057,70 @@ export function renderAccountsTab(el) {
     el.querySelectorAll('[data-until]').forEach((n) => { n.textContent = countdownClock(n.dataset.until) })
   }, 1000)
 
-  async function load() {
-    try {
-      const [list, settings] = await Promise.all([listAccounts(f.date), getSettings()])
-      rows = list
-      const validIds = new Set(rows.map((r) => r.id))
-      for (const id of Array.from(selectedIds)) {
-        if (!validIds.has(id)) selectedIds.delete(id)
+  async function load({ forceSettings = false } = {}) {
+    if (!alive) return
+    if (forceSettings) queuedForceSettings = true
+
+    if (listInFlight) {
+      await listInFlight
+      return
+    }
+
+    listInFlight = (async () => {
+      try {
+        const shouldForceSettings = queuedForceSettings
+        queuedForceSettings = false
+
+        const offset = (page - 1) * ACCOUNTS_PER_PAGE
+        const [res, settings] = await Promise.all([
+          listAccounts(f.date, {
+            limit: ACCOUNTS_PER_PAGE,
+            offset,
+            q: f.q,
+            type: f.type,
+            state: f.state,
+          }),
+          getCachedSettings(shouldForceSettings),
+        ])
+        if (!alive) return
+
+        const rawItems = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+        const srvTotal = Array.isArray(res)
+          ? Number(rawItems[0]?.total_count)
+          : Number(res?.total_count ?? res?.total)
+
+        if (Number.isFinite(srvTotal) && srvTotal >= 0) {
+          totalCount = srvTotal
+          rows = rawItems.slice(0, ACCOUNTS_PER_PAGE)
+        } else {
+          // Fallback nếu RPC chưa trả total_count
+          totalCount = rawItems.length
+          rows = rawItems.slice(offset, offset + ACCOUNTS_PER_PAGE)
+        }
+
+        const maxPage = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
+        if (page > maxPage) {
+          page = maxPage
+        }
+
+        const validIds = new Set(rows.map((r) => r.id))
+        for (const id of Array.from(selectedIds)) {
+          if (!validIds.has(id)) selectedIds.delete(id)
+        }
+        defaultHours = Number(settings?.default_cooldown_hours) || DEFAULT_COOLDOWN_HOURS
+        rebuildStormFilterOptions()
+        renderTable()
+      } catch (e) {
+        if (alive) toast(e.message, 'err')
+      } finally {
+        listInFlight = null
+        if (alive && queuedForceSettings) {
+          load()
+        }
       }
-      defaultHours = Number(settings.default_cooldown_hours) || DEFAULT_COOLDOWN_HOURS
-      rebuildStormFilterOptions()
-      renderTable()
-    } catch (e) { toast(e.message, 'err') }
+    })()
+
+    return listInFlight
   }
 
   function totpKeyCell(a) {
@@ -1212,24 +1384,30 @@ export function renderAccountsTab(el) {
 
   function renderTable() {
     syncBulkButtons()
-    const list = applyFilterAndSort(rows)
-    const shown = list.slice(0, limit)
-    const n = (s) => rows.filter((a) => a.state === s).length
-    const totalDoneToday = rows.reduce((sum, a) => sum + doneRecordsOf(a).length, 0)
-    const totalStormVotesToday = rows.reduce(
+    const shown = applyFilterAndSort(rows)
+    const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
+    const startIdx = totalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
+    const endIdx = Math.min(totalCount, (page - 1) * ACCOUNTS_PER_PAGE + shown.length)
+
+    const totalDonePage = rows.reduce((sum, a) => sum + doneRecordsOf(a).length, 0)
+    const totalStormVotesPage = rows.reduce(
       (sum, a) => sum + doneRecordsOf(a).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
       0,
     )
-    summaryLeft.textContent = `Hiển thị ${list.length}/${rows.length} tài khoản (${n('free')} sẵn sàng, ${n('assigned')} đang làm, ${n('cooldown')} cooldown, ${n('off')} tạm khóa).`
-    summaryRight.textContent = `Ngày ${shortDateLabel(f.date)}: ${totalDoneToday} lượt Done (${totalStormVotesToday} lượt giờ Bão ⚡)`
-    more.hidden = list.length <= limit
+
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}).`
+    summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormVotesPage} lượt giờ Bão ⚡)`
+
+    pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
+    prevPageBtn.disabled = page <= 1
+    nextPageBtn.disabled = page >= totalPages
 
     const allShownChecked = shown.length > 0 && shown.every((a) => selectedIds.has(a.id))
     const someShownChecked = shown.some((a) => selectedIds.has(a.id))
 
     const selectAllCb = h('input', {
       type: 'checkbox',
-      'aria-label': 'Chọn tất cả tài khoản',
+      'aria-label': 'Chọn tất cả tài khoản trang này',
       checked: allShownChecked,
       onchange: (e) => {
         if (e.target.checked) {
@@ -1349,17 +1527,23 @@ export function renderAccountsTab(el) {
   }
 
   const unsubRealtime = onBoardChanged(() => {
-    load()
+    clearTimeout(rtTimer)
+    rtTimer = setTimeout(() => {
+      if (alive && !document.hidden) load()
+    }, 1500)
   }, ['accounts', 'assignments'])
 
   const fallbackSync = setInterval(() => {
-    if (!document.hidden) load()
-  }, 15000)
+    if (alive && !document.hidden) load()
+  }, FALLBACK_SYNC_MS)
 
   load()
   return () => {
+    alive = false
     clearInterval(tick)
     clearInterval(fallbackSync)
+    clearTimeout(rtTimer)
+    clearTimeout(searchTimer)
     unsubRealtime()
   }
 }

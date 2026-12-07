@@ -4,12 +4,18 @@ import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 import { openDialog } from './dialog.js'
 
+const MEMBERS_PER_PAGE = 50
+
 export function renderSubgroupsTab(container, user) {
   let alive = true
   let loadVersion = 0
+  let rtTimer = null
+  let searchTimer = null
   const isAdmin = user.role === 'admin'
   let teams = []
   let members = []
+  let totalMembersCount = 0
+  let memberPage = 1
   let report = []
   let memberProgressMap = {}
   let selectedDate = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
@@ -32,6 +38,7 @@ export function renderSubgroupsTab(container, user) {
     style: 'max-width:165px;',
     onchange: (e) => {
       selectedDate = e.target.value
+      memberPage = 1
       load()
     },
   })
@@ -126,6 +133,7 @@ export function renderSubgroupsTab(container, user) {
     if (selectedTeamFilter !== 'ALL' && !teams.some((t) => t.id === selectedTeamFilter)) {
       selectedTeamFilter = 'ALL'
       selectedSubgroupFilter = 'ALL'
+      memberPage = 1
     }
 
     const totalSubgroups = report.length
@@ -143,7 +151,9 @@ export function renderSubgroupsTab(container, user) {
           onclick: () => {
             selectedTeamFilter = 'ALL'
             selectedSubgroupFilter = 'ALL'
+            memberPage = 1
             rerenderFilteredViews()
+            loadMembersOnly()
           },
         },
         `Tất cả (${totalSubgroups})`
@@ -158,7 +168,9 @@ export function renderSubgroupsTab(container, user) {
             onclick: () => {
               selectedTeamFilter = t.id
               selectedSubgroupFilter = 'ALL'
+              memberPage = 1
               rerenderFilteredViews()
+              loadMembersOnly()
             },
           },
           `${t.name} (${countInTeam})`
@@ -664,6 +676,20 @@ export function renderSubgroupsTab(container, user) {
       return true
     })
 
+    const hasServerPaging = totalMembersCount > members.length
+    const totalFiltered = hasServerPaging && !q && selectedSubgroupFilter === 'ALL' && selectedTeamFilter === 'ALL'
+      ? totalMembersCount
+      : filteredAssignable.length
+    const totalPages = Math.max(1, Math.ceil(totalFiltered / MEMBERS_PER_PAGE))
+    if (memberPage > totalPages) memberPage = totalPages
+
+    const pagedMembers = hasServerPaging
+      ? filteredAssignable.slice(0, MEMBERS_PER_PAGE)
+      : filteredAssignable.slice(
+          (memberPage - 1) * MEMBERS_PER_PAGE,
+          memberPage * MEMBERS_PER_PAGE
+        )
+
     const pillStyle = (active) =>
       active
         ? 'padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:700;border:1px solid #1e293b;background:#1e293b;color:#ffffff;cursor:pointer;'
@@ -679,10 +705,11 @@ export function renderSubgroupsTab(container, user) {
           style: pillStyle(selectedSubgroupFilter === 'ALL'),
           onclick: () => {
             selectedSubgroupFilter = 'ALL'
+            memberPage = 1
             renderMemberAssignment()
           },
         },
-        `Tất cả (${assignableBase.length})`
+        `Tất cả (${totalFiltered})`
       ),
       ...subgroupNames.map((sgName) => {
         const cnt = assignableBase.filter(
@@ -695,6 +722,7 @@ export function renderSubgroupsTab(container, user) {
             style: pillStyle(selectedSubgroupFilter === sgName),
             onclick: () => {
               selectedSubgroupFilter = sgName
+              memberPage = 1
               renderMemberAssignment()
             },
           },
@@ -709,6 +737,7 @@ export function renderSubgroupsTab(container, user) {
               style: pillStyle(selectedSubgroupFilter === 'NONE'),
               onclick: () => {
                 selectedSubgroupFilter = 'NONE'
+                memberPage = 1
                 renderMemberAssignment()
               },
             },
@@ -725,13 +754,20 @@ export function renderSubgroupsTab(container, user) {
       style: 'max-width:220px;',
       oninput: (e) => {
         memberSearchQuery = e.target.value
-        renderMemberAssignment()
+        memberPage = 1
+        clearTimeout(searchTimer)
+        searchTimer = setTimeout(() => {
+          if (alive) {
+            renderMemberAssignment()
+            loadMembersOnly()
+          }
+        }, 300)
       },
     })
 
     const tbody = h('tbody')
 
-    for (const m of filteredAssignable) {
+    for (const m of pagedMembers) {
       const teamObj = teams.find((t) => t.id === m.team_id)
       const subOptions = teamObj ? teamObj.subgroups || [] : []
       const { done, kpi } = getMemberDoneKpi(m)
@@ -821,13 +857,65 @@ export function renderSubgroupsTab(container, user) {
       )
     }
 
+    const prevPageBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        disabled: memberPage <= 1,
+        onclick: () => {
+          if (memberPage <= 1) return
+          memberPage -= 1
+          renderMemberAssignment()
+          loadMembersOnly()
+        },
+      },
+      '« Trang trước'
+    )
+
+    const nextPageBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        disabled: memberPage >= totalPages,
+        onclick: () => {
+          if (memberPage >= totalPages) return
+          memberPage += 1
+          renderMemberAssignment()
+          loadMembersOnly()
+        },
+      },
+      'Trang sau »'
+    )
+
+    const paginationBar = h(
+      'div',
+      {
+        style:
+          'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;',
+      },
+      h(
+        'span',
+        { class: 'muted', style: 'font-size:12.5px;' },
+        `Tối đa ${MEMBERS_PER_PAGE} thành viên / trang • Tổng ${totalFiltered} thành viên`
+      ),
+      h(
+        'div',
+        { style: 'display:flex;align-items:center;gap:8px;' },
+        prevPageBtn,
+        h('span', { style: 'font-size:13px;font-weight:600;' }, `Trang ${memberPage} / ${totalPages}`),
+        nextPageBtn
+      )
+    )
+
     assignSection.replaceChildren(
       h(
         'div',
         {
           style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:18px 0 8px;',
         },
-        h('h4', { style: 'margin:0;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${filteredAssignable.length} thành viên)`),
+        h('h4', { style: 'margin:0;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${pagedMembers.length} / trang ${memberPage})`),
         searchInput
       ),
       subgroupFilterPills,
@@ -850,7 +938,8 @@ export function renderSubgroupsTab(container, user) {
           ),
           tbody
         )
-      )
+      ),
+      paginationBar
     )
   }
 
@@ -861,18 +950,54 @@ export function renderSubgroupsTab(container, user) {
     renderMemberAssignment()
   }
 
+  function normalizeUsersPayload(raw) {
+    const list = Array.isArray(raw) ? raw : (raw?.items || raw?.rows || [])
+    const srvTotal = Array.isArray(raw)
+      ? Number(list[0]?.total_count)
+      : Number(raw?.total_count ?? raw?.total)
+    return {
+      list,
+      total: Number.isFinite(srvTotal) && srvTotal >= 0 ? srvTotal : list.length,
+    }
+  }
+
+  async function loadMembersOnly() {
+    try {
+      const offset = (memberPage - 1) * MEMBERS_PER_PAGE
+      const userRes = await rpcAuthed('admin_list_users', {
+        p_limit: MEMBERS_PER_PAGE,
+        p_offset: offset,
+        p_q: memberSearchQuery.trim() || null,
+      })
+      if (!alive) return
+      const normalized = normalizeUsersPayload(userRes)
+      members = normalized.list
+      totalMembersCount = normalized.total
+      renderMemberAssignment()
+    } catch {
+      // Giữ danh sách hiện tại nếu RPC chưa hỗ trợ tham số mới
+    }
+  }
+
   async function load() {
     const version = ++loadVersion
     try {
-      const [teamList, userList, kpiRows, memberRows] = await Promise.all([
+      const offset = (memberPage - 1) * MEMBERS_PER_PAGE
+      const [teamList, userRes, kpiRows, memberRows] = await Promise.all([
         rpcAuthed('admin_list_teams_with_subgroups'),
-        rpcAuthed('admin_list_users'),
+        rpcAuthed('admin_list_users', {
+          p_limit: MEMBERS_PER_PAGE,
+          p_offset: offset,
+          p_q: memberSearchQuery.trim() || null,
+        }),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
         rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }),
       ])
       if (!alive || version !== loadVersion) return
       teams = teamList || []
-      members = userList || []
+      const normalized = normalizeUsersPayload(userRes)
+      members = normalized.list
+      totalMembersCount = normalized.total
       report = kpiRows || []
       memberProgressMap = Object.fromEntries((memberRows || []).map((r) => [r.user_id, r]))
 
@@ -886,13 +1011,21 @@ export function renderSubgroupsTab(container, user) {
     }
   }
 
-  const unsubRealtime = onBoardChanged(() => {
-    if (alive) load()
-  })
+  const unsubRealtime = onBoardChanged(
+    () => {
+      clearTimeout(rtTimer)
+      rtTimer = setTimeout(() => {
+        if (alive && !document.hidden) load()
+      }, 1500)
+    },
+    ['users', 'teams', 'subgroups', 'subgroup_daily_kpis']
+  )
 
   load()
   return () => {
     alive = false
+    clearTimeout(rtTimer)
+    clearTimeout(searchTimer)
     unsubRealtime()
   }
 }

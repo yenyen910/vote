@@ -19,6 +19,7 @@ import { voteKpi, summarizeVoteRows } from './voteReport.js'
 import { parseMembersCsv } from '../../utils/memberCsv.js'
 
 const TEAM_ROLES = new Set(['member', 'reviewer', 'leader'])
+const MEMBERS_PAGE_SIZE = 100
 
 export function renderTeamsTab(root) {
   let alive = true
@@ -27,6 +28,8 @@ export function renderTeamsTab(root) {
   const expandedTeamHistory = new Set()
   const expandedAdminHistory = new Set()
   let searchQuery = ''
+  let memberPage = 1
+  let totalDirectoryCount = 0
   let cachedTeams = []
   let cachedUsers = []
   let cachedAdmins = []
@@ -37,6 +40,8 @@ export function renderTeamsTab(root) {
   let cachedAdminHistory = []
   let voteReportState = 'loading'
   let loadVersion = 0
+  let rtTimer = null
+  let searchTimer = null
 
   const message = h('p', { role: 'status', class: 'notice' }, 'Đang tải dữ liệu các Team…')
   const dashboardMount = h('div')
@@ -228,8 +233,11 @@ export function renderTeamsTab(root) {
     const breakdown = cachedStats?.teams_breakdown || []
     const statsMap = Object.fromEntries(breakdown.map((b) => [b.team_id, b]))
 
-    const totalMembers = cachedUsers.filter((u) => TEAM_ROLES.has(u.role)).length
-    const unassignedCount = cachedUsers.filter((u) => TEAM_ROLES.has(u.role) && !u.team_id).length
+    const totalMembers =
+      cachedStats?.total_members ?? cachedUsers.filter((u) => TEAM_ROLES.has(u.role)).length
+    const unassignedCount =
+      cachedStats?.unassigned_count ??
+      cachedUsers.filter((u) => TEAM_ROLES.has(u.role) && !u.team_id).length
     const doneToday = cachedStats?.done_today ?? 0
     const doneTotal = cachedStats?.done_total ?? 0
 
@@ -280,7 +288,7 @@ export function renderTeamsTab(root) {
             await createTeam(nameInput.value.trim())
             nameInput.value = ''
             say('Đã tạo team mới.')
-            await load()
+            await load({ includeDirectory: false })
           } catch (err) {
             say(err.message, true)
           } finally {
@@ -312,7 +320,7 @@ export function renderTeamsTab(root) {
             `Import xong: thêm mới ${res.inserted}, cập nhật ${res.updated}.${errNote}`,
             Boolean(res.errors?.length)
           )
-          await load()
+          await load({ includeDirectory: true })
         } catch (err) {
           say(err.message, true)
         } finally {
@@ -331,6 +339,18 @@ export function renderTeamsTab(root) {
         onclick: () => csvInput.click(),
       },
       'Import CSV'
+    )
+
+    const refreshBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost',
+        style: 'white-space:nowrap;',
+        title: 'Tải lại số liệu vote mới nhất',
+        onclick: () => load({ includeDirectory: true }),
+      },
+      'Làm mới'
     )
 
     const kpiGrid = h(
@@ -359,9 +379,8 @@ export function renderTeamsTab(root) {
             (u) => u.team_id === t.id && TEAM_ROLES.has(u.role)
           )
           const leaders = teamUsers.filter((u) => u.role === 'leader')
-          const totalInTeam = teamUsers.length
-
           const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
+          const totalInTeam = stFallback.member_count ?? teamUsers.length
           const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
           const allRow = allSummaryMap[t.id] || allSummaryMap[t.name]
           const isSelected = selectedTeamFilter === t.id
@@ -407,8 +426,9 @@ export function renderTeamsTab(root) {
                 try {
                   await deleteTeam(t.id)
                   if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
+                  memberPage = 1
                   say(`Đã xóa ${t.name}.`)
-                  await load()
+                  await load({ includeDirectory: true })
                 } catch (err) {
                   say(err.message, true)
                   delBtn.disabled = false
@@ -436,8 +456,9 @@ export function renderTeamsTab(root) {
               }`,
               onclick: () => {
                 selectedTeamFilter = isSelected ? 'ALL' : t.id
+                memberPage = 1
+                loadDirectoryOnly()
                 renderDashboard()
-                renderAssignmentTable()
               },
             },
             h(
@@ -485,10 +506,11 @@ export function renderTeamsTab(root) {
           h('h3', { style: 'margin:0;' }, 'Dashboard Tổng Quan Các Team & Admin'),
           h(
             'div',
-            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:nowrap;' },
+            { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
             createForm,
             csvInput,
-            importBtn
+            importBtn,
+            refreshBtn
           )
         ),
         kpiGrid,
@@ -657,6 +679,17 @@ export function renderTeamsTab(root) {
       return true
     })
 
+    const hasServerPaging = totalDirectoryCount > cachedUsers.length
+    const effectiveTotal = hasServerPaging && !q && selectedTeamFilter === 'ALL'
+      ? totalDirectoryCount
+      : filteredUsers.length
+    const totalPages = Math.max(1, Math.ceil(effectiveTotal / MEMBERS_PAGE_SIZE))
+    if (memberPage > totalPages) memberPage = totalPages
+
+    const pageUsers = hasServerPaging
+      ? filteredUsers
+      : filteredUsers.slice((memberPage - 1) * MEMBERS_PAGE_SIZE, memberPage * MEMBERS_PAGE_SIZE)
+
     const filterPills = h(
       'div',
       { class: 'team-filter-bar' },
@@ -666,11 +699,12 @@ export function renderTeamsTab(root) {
           class: `team-pill ${selectedTeamFilter === 'ALL' ? 'active' : ''}`,
           onclick: () => {
             selectedTeamFilter = 'ALL'
+            memberPage = 1
             renderDashboard()
-            renderAssignmentTable()
+            loadDirectoryOnly()
           },
         },
-        `Tất cả (${cachedUsers.length})`
+        `Tất cả (${totalDirectoryCount || cachedUsers.length})`
       ),
       h(
         'button',
@@ -678,11 +712,12 @@ export function renderTeamsTab(root) {
           class: `team-pill ${selectedTeamFilter === 'UNASSIGNED' ? 'active' : ''}`,
           onclick: () => {
             selectedTeamFilter = 'UNASSIGNED'
+            memberPage = 1
             renderDashboard()
-            renderAssignmentTable()
+            loadDirectoryOnly()
           },
         },
-        `Chưa phân team (${cachedUsers.filter((u) => !u.team_id).length})`
+        `Chưa phân team (${cachedStats?.unassigned_count ?? cachedUsers.filter((u) => !u.team_id).length})`
       ),
       ...cachedTeams.map((t) =>
         h(
@@ -691,11 +726,12 @@ export function renderTeamsTab(root) {
             class: `team-pill ${selectedTeamFilter === t.id ? 'active' : ''}`,
             onclick: () => {
               selectedTeamFilter = t.id
+              memberPage = 1
               renderDashboard()
-              renderAssignmentTable()
+              loadDirectoryOnly()
             },
           },
-          `${t.name} (${cachedUsers.filter((u) => u.team_id === t.id).length})`
+          `${t.name} (${t.member_count ?? cachedUsers.filter((u) => u.team_id === t.id).length})`
         )
       )
     )
@@ -707,12 +743,16 @@ export function renderTeamsTab(root) {
       value: searchQuery,
       oninput: (e) => {
         searchQuery = e.target.value
-        renderAssignmentTable()
+        memberPage = 1
+        clearTimeout(searchTimer)
+        searchTimer = setTimeout(() => {
+          if (alive) loadDirectoryOnly()
+        }, 300)
       },
     })
 
     const tbody = h('tbody')
-    for (const u of filteredUsers) {
+    for (const u of pageUsers) {
       const teamSelect = h(
         'select',
         { class: 'input', 'aria-label': `Team của ${u.name}` },
@@ -748,7 +788,7 @@ export function renderTeamsTab(root) {
                     ? 'Reviewer'
                     : 'Member'
               say(`Đã cập nhật ${u.name} → ${roleLabel}.`)
-              await load()
+              await load({ includeDirectory: true })
             } catch (err) {
               say(err.message, true)
             } finally {
@@ -776,6 +816,56 @@ export function renderTeamsTab(root) {
       )
     }
 
+    const prevBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        disabled: memberPage <= 1,
+        onclick: () => {
+          if (memberPage <= 1) return
+          memberPage -= 1
+          loadDirectoryOnly()
+        },
+      },
+      '« Trang trước'
+    )
+
+    const nextBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        disabled: memberPage >= totalPages,
+        onclick: () => {
+          if (memberPage >= totalPages) return
+          memberPage += 1
+          loadDirectoryOnly()
+        },
+      },
+      'Trang sau »'
+    )
+
+    const paginationBar = h(
+      'div',
+      {
+        style:
+          'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;',
+      },
+      h(
+        'span',
+        { class: 'muted', style: 'font-size:0.8rem;' },
+        `Tối đa ${MEMBERS_PAGE_SIZE} nhân sự / trang • Tổng ${effectiveTotal} nhân sự`
+      ),
+      h(
+        'div',
+        { style: 'display:flex;align-items:center;gap:8px;' },
+        prevBtn,
+        h('span', { style: 'font-size:0.82rem;font-weight:600;' }, `Trang ${memberPage} / ${totalPages}`),
+        nextBtn
+      )
+    )
+
     assignMount.replaceChildren(
       h(
         'div',
@@ -783,7 +873,7 @@ export function renderTeamsTab(root) {
         h(
           'div',
           { class: 'team-dash-header', style: 'flex-wrap:wrap;gap:8px;' },
-          h('h3', {}, `Phân bổ nhân sự (${filteredUsers.length} hiển thị)`),
+          h('h3', {}, `Phân bổ nhân sự (${pageUsers.length} / trang ${memberPage})`),
           searchInput
         ),
         filterPills,
@@ -800,31 +890,78 @@ export function renderTeamsTab(root) {
             ),
             tbody
           )
-        )
+        ),
+        paginationBar
       )
     )
   }
 
-  async function load() {
+  // Chỉ tải riêng 100 nhân sự của trang hiện tại khi chuyển trang / lọc team / tìm kiếm
+  async function loadDirectoryOnly() {
+    try {
+      const offset = (memberPage - 1) * MEMBERS_PAGE_SIZE
+      const dirRes = await directory({
+        limit: MEMBERS_PAGE_SIZE,
+        offset,
+        q: searchQuery.trim() || '',
+        teamFilter: selectedTeamFilter,
+      }).catch(() => directory())
+      if (!alive) return
+
+      const rawDir = Array.isArray(dirRes) ? dirRes : (dirRes?.items || dirRes?.rows || [])
+      const srvDirTotal = Array.isArray(dirRes)
+        ? Number(rawDir[0]?.total_count)
+        : Number(dirRes?.total_count ?? dirRes?.total)
+
+      cachedUsers = rawDir
+      totalDirectoryCount = Number.isFinite(srvDirTotal) && srvDirTotal >= 0
+        ? srvDirTotal
+        : rawDir.length
+      renderAssignmentTable()
+    } catch (err) {
+      say(err.message, true)
+    }
+  }
+
+  async function load({ includeDirectory = true } = {}) {
     const version = ++loadVersion
     cachedVoteReport = null
     voteReportState = 'loading'
     try {
-      const [teams, users, stats, admins] = await Promise.all([
+      const offset = (memberPage - 1) * MEMBERS_PAGE_SIZE
+      const [dirRes, teams, stats, admins] = await Promise.all([
+        includeDirectory
+          ? directory({
+              limit: MEMBERS_PAGE_SIZE,
+              offset,
+              q: searchQuery.trim() || '',
+              teamFilter: selectedTeamFilter,
+            }).catch(() => directory())
+          : Promise.resolve(null),
         listTeams(),
-        directory(),
         dashboardStats(null),
         listAdmins().catch(() => []),
       ])
       if (!alive || version !== loadVersion) return
+
+      if (dirRes !== null) {
+        const rawDir = Array.isArray(dirRes) ? dirRes : (dirRes?.items || dirRes?.rows || [])
+        const srvDirTotal = Array.isArray(dirRes)
+          ? Number(rawDir[0]?.total_count)
+          : Number(dirRes?.total_count ?? dirRes?.total)
+        cachedUsers = rawDir
+        totalDirectoryCount = Number.isFinite(srvDirTotal) && srvDirTotal >= 0
+          ? srvDirTotal
+          : rawDir.length
+      }
+
       cachedTeams = teams
-      cachedUsers = users
       cachedStats = stats
       cachedAdmins = Array.isArray(admins) ? admins : []
       renderDashboard()
       renderAdminsSection()
       renderAssignmentTable()
-      say(`Đã tải ${teams.length} team và ${users.length} nhân sự.`)
+      say(`Đã tải ${teams.length} team và ${cachedUsers.length} nhân sự (trang ${memberPage}).`)
       try {
         const [report, tHistory, aStats, aHistory] = await Promise.all([
           voteReport(),
@@ -849,16 +986,22 @@ export function renderTeamsTab(root) {
     }
   }
 
+  // Chỉ tự đồng bộ khi có cập nhật thực sự về nhân sự / team / KPI (không chạy theo mỗi lượt vote)
   const unsubRealtime = onBoardChanged(
     () => {
-      if (alive) load()
+      clearTimeout(rtTimer)
+      rtTimer = setTimeout(() => {
+        if (alive && !document.hidden) load({ includeDirectory: true })
+      }, 1500)
     },
-    ['assignments', 'accounts', 'users', 'teams', 'subgroups', 'subgroup_daily_kpis']
+    ['users', 'teams', 'subgroups', 'subgroup_daily_kpis']
   )
 
-  load()
+  load({ includeDirectory: true })
   return () => {
     alive = false
+    clearTimeout(rtTimer)
+    clearTimeout(searchTimer)
     unsubRealtime()
   }
 }

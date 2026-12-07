@@ -2,7 +2,29 @@ import { rpcAuthed } from './api.js'
 
 export const listTeams = () => rpcAuthed('team_list')
 export const createTeam = (name) => rpcAuthed('team_create', { p_name: name })
-export const directory = () => rpcAuthed('team_members', { p_team_id: null })
+
+export const directory = (opts = {}) => {
+  const {
+    limit = 100,
+    offset = 0,
+    q = '',
+    teamFilter = 'ALL',
+  } = opts
+
+  const p_team_id =
+    teamFilter && teamFilter !== 'ALL' && teamFilter !== 'UNASSIGNED'
+      ? teamFilter
+      : null
+
+  return rpcAuthed('team_members', {
+    p_team_id,
+    p_limit: limit,
+    p_offset: offset,
+    p_q: q || null,
+    p_team_filter: teamFilter && teamFilter !== 'ALL' ? teamFilter : null,
+  })
+}
+
 export const dashboardStats = (teamId = null) => rpcAuthed('team_dashboard_stats', { p_team_id: teamId })
 export const setMembership = (userId, teamId, role) =>
   rpcAuthed('team_set_membership', { p_user_id: userId, p_team_id: teamId, p_role: role })

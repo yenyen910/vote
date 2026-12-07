@@ -85,7 +85,6 @@ function renderStickyScheduleBar(schedule, expanded) {
 }
 
 export function mountStormBanner(container) {
-  // Chống render trùng nếu appShell đã mount banner ở trên cùng
   if (document.querySelector('.storm-banner-shell') && !container.classList.contains('storm-banner-shell')) {
     return () => {}
   }
@@ -93,7 +92,11 @@ export function mountStormBanner(container) {
   let state = null
   let schedule = []
   let expanded = false
-  let timerId = null
+  let uiTimerId = null
+  let boundaryTimerId = null
+  let debounceTimerId = null
+  let inFlight = null
+  let lastFetchAt = 0
   let alive = true
 
   container.addEventListener('click', (e) => {
@@ -103,19 +106,91 @@ export function mountStormBanner(container) {
     }
   })
 
-  async function refresh() {
-    try {
-      const [st, sched] = await Promise.all([
-        getStormStatus(),
-        getStormSchedule().catch(() => []),
-      ])
-      if (!alive) return
-      state = st
-      schedule = Array.isArray(sched) ? sched : []
-      render()
-    } catch (err) {
-      console.error('Lỗi tải banner Bão Vote:', err)
+  function hasStormActivity() {
+    if (state && state.phase && state.phase !== 'none') return true
+    return schedule.some((s) => s.status === 'active' || s.status === 'upcoming')
+  }
+
+  function isStormActiveNow() {
+    return state?.phase === 'active_bonus' || schedule.some((s) => s.status === 'active')
+  }
+
+  function scheduleBoundaryRefresh() {
+    clearTimeout(boundaryTimerId)
+    if (!alive) return
+
+    const now = Date.now()
+    const candidates = []
+
+    if (state?.start_at) candidates.push(new Date(state.start_at).getTime())
+    if (state?.end_at) candidates.push(new Date(state.end_at).getTime())
+    for (const item of schedule) {
+      if (item?.start_at) candidates.push(new Date(item.start_at).getTime())
+      if (item?.end_at) candidates.push(new Date(item.end_at).getTime())
     }
+
+    // Tìm mốc chuyển trạng thái gần nhất trong tương lai (+500ms để server đã qua mốc)
+    const nextTransition = candidates
+      .filter((t) => Number.isFinite(t) && t > now)
+      .sort((a, b) => a - b)[0]
+
+    if (nextTransition) {
+      const delay = Math.min(nextTransition - now + 500, 2_147_483_647)
+      boundaryTimerId = setTimeout(() => {
+        if (alive) refresh(true)
+      }, delay)
+    }
+  }
+
+  function syncUiTimer() {
+    if (hasStormActivity() && !document.hidden) {
+      if (!uiTimerId) {
+        uiTimerId = setInterval(() => {
+          if (!document.hidden) render()
+        }, 1000)
+      }
+    } else if (uiTimerId) {
+      clearInterval(uiTimerId)
+      uiTimerId = null
+    }
+  }
+
+  async function refresh(force = false) {
+    if (!alive) return
+    const now = Date.now()
+
+    // Chống gọi dồn dập trong vòng 2 giây trừ khi force
+    if (!force && now - lastFetchAt < 2000) return
+    if (inFlight) return inFlight
+
+    inFlight = (async () => {
+      try {
+        const [st, sched] = await Promise.all([
+          getStormStatus(),
+          getStormSchedule().catch(() => []),
+        ])
+        if (!alive) return
+        lastFetchAt = Date.now()
+        state = st
+        schedule = Array.isArray(sched) ? sched : []
+        render()
+        scheduleBoundaryRefresh()
+        syncUiTimer()
+      } catch (err) {
+        console.error('Lỗi tải banner Bão Vote:', err)
+      } finally {
+        inFlight = null
+      }
+    })()
+
+    return inFlight
+  }
+
+  function scheduleDebouncedRefresh(delayMs = 1200) {
+    clearTimeout(debounceTimerId)
+    debounceTimerId = setTimeout(() => {
+      if (alive && !document.hidden) refresh(true)
+    }, delayMs)
   }
 
   function render() {
@@ -203,24 +278,43 @@ export function mountStormBanner(container) {
     `
   }
 
-  const unsubRealtime = onBoardChanged(
+  // 1. Khi admin thêm/sửa lịch bão hoặc settings -> cập nhật ngay (gom debounce 800ms)
+  const unsubConfig = onBoardChanged(
     () => {
-      if (alive) refresh()
+      if (alive) scheduleDebouncedRefresh(800)
     },
-    ['settings', 'assignments', 'storm_events']
+    ['settings', 'storm_events']
   )
 
-  refresh()
-  let tick = 0
-  timerId = setInterval(() => {
-    tick += 1
-    if (tick % 15 === 0) refresh()
-    else render()
-  }, 1000)
+  // 2. Chỉ lắng nghe assignments để cập nhật thanh % tiến độ KHI ĐANG CÓ BÃO CHẠY (debounce 8s)
+  const unsubProgress = onBoardChanged(
+    () => {
+      if (alive && isStormActiveNow()) {
+        scheduleDebouncedRefresh(8000)
+      }
+    },
+    ['assignments']
+  )
+
+  const handleVisibility = () => {
+    if (!alive) return
+    syncUiTimer()
+    if (!document.hidden && Date.now() - lastFetchAt > 15_000) {
+      refresh(true)
+    }
+  }
+  document.addEventListener('visibilitychange', handleVisibility)
+
+  // Chỉ fetch 1 lần duy nhất lúc khởi tạo
+  refresh(true)
 
   return () => {
     alive = false
-    clearInterval(timerId)
-    unsubRealtime()
+    clearInterval(uiTimerId)
+    clearTimeout(boundaryTimerId)
+    clearTimeout(debounceTimerId)
+    document.removeEventListener('visibilitychange', handleVisibility)
+    unsubConfig()
+    unsubProgress()
   }
 }

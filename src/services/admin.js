@@ -7,7 +7,14 @@ const chunks = (rows) =>
   )
 
 // ----- Thành viên -----
-export const listUsers = () => rpcAuthed('admin_list_users')
+export const listUsers = (opts = {}) => {
+  const { limit = 100, offset = 0, q = '' } = opts
+  return rpcAuthed('admin_list_users', {
+    p_limit: limit,
+    p_offset: offset,
+    p_q: q || null,
+  })
+}
 
 export const deleteUser = (id) => rpcAuthed('admin_delete_user', { p_user_id: id })
 
@@ -39,8 +46,24 @@ export async function importUsers(rows) {
 export const deleteTeam = (teamId) => rpcAuthed('admin_delete_team', { p_team_id: teamId })
 
 // ----- Account (fb / gmail) -----
-export const listAccounts = (dateStr) =>
-  rpcAuthed('admin_list_accounts', dateStr ? { p_date: dateStr } : {})
+export const listAccounts = (dateStr, opts = {}) => {
+  const {
+    limit = 100,
+    offset = 0,
+    q = '',
+    type = '',
+    state = '',
+  } = opts
+
+  return rpcAuthed('admin_list_accounts', {
+    ...(dateStr ? { p_date: dateStr } : {}),
+    p_limit: limit,
+    p_offset: offset,
+    p_q: q || null,
+    p_type: type || null,
+    p_state: state || null,
+  })
+}
 
 export const updateAccount = (id, row) => rpcAuthed('admin_update_account', { p_id: id, p_row: row })
 
@@ -58,10 +81,43 @@ export async function importAccounts(rows) {
   return out
 }
 
-// ----- Cài đặt -----
-export const getSettings = () => rpcAuthed('admin_get_settings')
+// ----- Cài đặt (Cache TTL 60s + chống gọi trùng) -----
+const SETTINGS_TTL_MS = 60_000
+let _settingsCache = null
+let _settingsCachedAt = 0
+let _settingsInFlight = null
 
-export const setSetting = (key, value) => rpcAuthed('admin_set_setting', { p_key: key, p_value: value })
+export function invalidateSettingsCache() {
+  _settingsCache = null
+  _settingsCachedAt = 0
+}
+
+export async function getSettings(force = false) {
+  const now = Date.now()
+  if (!force && _settingsCache && now - _settingsCachedAt < SETTINGS_TTL_MS) {
+    return _settingsCache
+  }
+  if (_settingsInFlight) return _settingsInFlight
+
+  _settingsInFlight = (async () => {
+    try {
+      const res = await rpcAuthed('admin_get_settings')
+      _settingsCache = res
+      _settingsCachedAt = Date.now()
+      return res
+    } finally {
+      _settingsInFlight = null
+    }
+  })()
+
+  return _settingsInFlight
+}
+
+export async function setSetting(key, value) {
+  const res = await rpcAuthed('admin_set_setting', { p_key: key, p_value: value })
+  invalidateSettingsCache()
+  return res
+}
 
 // ----- Subgroup (Nhóm nhỏ) -----
 export const listTeamsWithSubgroups = () => rpcAuthed('admin_list_teams_with_subgroups')
