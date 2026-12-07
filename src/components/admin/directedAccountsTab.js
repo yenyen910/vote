@@ -1,69 +1,177 @@
 import { h } from '../../utils/dom.js'
+import { countdownClock, hoursText } from '../../utils/time.js'
+import { copyText } from '../../utils/clipboard.js'
 import { rpcAuthed } from '../../services/api.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
-import { openDialog, confirmDialog } from '../dialog.js'
+import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
+import { openDialog, confirmDialog } from '../dialog.js'
+import { field } from '../field.js'
+import { tag, typeBadge } from '../badges.js'
 
-const PAGE_SIZE = 20
+const MAX_DAILY_RUNS = 6
+const ACCOUNTS_PER_PAGE = 100
 
-function formatRemain(sec) {
-  const s = Math.max(0, Math.floor(Number(sec) || 0))
-  if (s <= 0) return 'Sẵn sàng'
-  const hh = String(Math.floor(s / 3600)).padStart(2, '0')
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0')
-  const ss = String(s % 60).padStart(2, '0')
-  return `${hh}:${mm}:${ss}`
+function normalizeTotpSecret(input) {
+  const raw = String(input || '').trim()
+  if (!raw) return ''
+  const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
+  const candidate = match ? match[1] : raw
+  return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
 }
 
-function parseImportRows(rawText) {
-  const lines = String(rawText || '')
+function vnDateStr(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(d)
+}
+
+function shortDateLabel(dateStr) {
+  const [, m, d] = String(dateStr || vnDateStr(0)).split('-')
+  return `${d}/${m}`
+}
+
+function fullDateLabel(dateStr) {
+  const [y, m, d] = String(dateStr || vnDateStr(0)).split('-')
+  return `${d}/${m}/${y}`
+}
+
+function formatTimeVN(iso) {
+  if (!iso) return '—'
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(iso))
+}
+
+function isErrorRecord(r) {
+  return r?.status === 'error'
+}
+
+function doneRecordsOf(a) {
+  return (a.records || []).filter((r) => !isErrorRecord(r))
+}
+
+function maxStormMultiplier(a) {
+  const recs = doneRecordsOf(a)
+  const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
+  return Math.max(fromRecs, Number(a.last_storm_multiplier) || 1)
+}
+
+function csvCell(val) {
+  const s = val == null ? '' : String(val)
+  if (/[",\n\r;]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`
+  }
+  return s
+}
+
+function splitCsvLine(line, delimiter) {
+  const out = []
+  let cur = ''
+  let inQuotes = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"'
+        i++
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      out.push(cur.trim())
+      cur = ''
+    } else {
+      cur += ch
+    }
+  }
+  out.push(cur.trim())
+  return out
+}
+
+function parseDirectedCsvText(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '')
+  const rawLines = clean
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
 
-  const out = []
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (i === 0 && /^(type|loai)[,|\t;]/i.test(line) && /(identifier|account|email|uid)/i.test(line)) {
+  if (!rawLines.length) {
+    return { items: [], errors: ['File CSV trống.'] }
+  }
+
+  const firstLine = rawLines[0]
+  const commaCount = (firstLine.match(/,/g) || []).length
+  const semiCount = (firstLine.match(/;/g) || []).length
+  const delimiter = semiCount > commaCount ? ';' : ','
+
+  const firstCells = splitCsvLine(firstLine, delimiter).map((c) => c.toLowerCase())
+  const knownHeaders = new Set([
+    'identifier',
+    'email',
+    'account',
+    'type',
+    'loai',
+    'secret_ref',
+    'password',
+    'mat_khau',
+    'totp_secret',
+    '2fa',
+    'secret',
+  ])
+
+  const hasHeader = firstCells.some((c) => knownHeaders.has(c))
+  const headerMap = {}
+
+  if (hasHeader) {
+    firstCells.forEach((col, idx) => {
+      if (['identifier', 'email', 'account'].includes(col)) headerMap.identifier = idx
+      else if (['type', 'loai'].includes(col)) headerMap.type = idx
+      else if (['secret_ref', 'password', 'mat_khau'].includes(col)) headerMap.secret_ref = idx
+      else if (['totp_secret', '2fa', 'secret'].includes(col)) headerMap.totp_secret = idx
+    })
+  } else {
+    headerMap.type = 0
+    headerMap.identifier = 1
+    headerMap.secret_ref = 2
+    headerMap.totp_secret = 3
+  }
+
+  const startIdx = hasHeader ? 1 : 0
+  const items = []
+  const errors = []
+
+  for (let i = startIdx; i < rawLines.length; i++) {
+    const lineNo = i + 1
+    const cells = splitCsvLine(rawLines[i], delimiter)
+    const getCol = (key) => (headerMap[key] != null ? (cells[headerMap[key]] ?? '').trim() : '')
+
+    const rawIden = getCol('identifier')
+    if (!rawIden) {
+      errors.push(`Dòng ${lineNo}: thiếu identifier / email.`)
       continue
     }
-    const parts = line.split(/[,|\t;]/).map((x) => x.trim())
-    let type = 'fb'
-    let identifier = ''
-    let secretRef = ''
-    let totpSecret = ''
 
-    if (parts.length >= 4) {
-      type = (parts[0] || 'fb').toLowerCase()
-      identifier = parts[1] || ''
-      secretRef = parts[2] || ''
-      totpSecret = parts[3] || ''
-    } else if (parts.length === 3) {
-      type = (parts[0] || 'fb').toLowerCase()
-      identifier = parts[1] || ''
-      totpSecret = parts[2] || ''
-    } else if (parts.length === 2) {
-      const t = parts[0].toLowerCase()
-      if (t === 'fb' || t === 'gmail') {
-        type = t
-        identifier = parts[1] || ''
-      } else {
-        identifier = parts[0] || ''
-        totpSecret = parts[1] || ''
-      }
-    } else {
-      identifier = parts[0] || ''
+    const rawSecret = getCol('secret_ref')
+    if (!rawSecret) {
+      errors.push(`Dòng ${lineNo} (${rawIden}): thiếu mật khẩu (secret_ref).`)
+      continue
     }
 
-    if (!identifier) continue
-    out.push({
-      type,
-      identifier,
-      secret_ref: secretRef,
-      totp_secret: totpSecret,
+    const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
+
+    items.push({
+      type: (getCol('type') || 'gmail').toLowerCase(),
+      identifier: rawIden,
+      secret_ref: rawSecret,
+      totp_secret: cleanTotp || null,
     })
   }
-  return out
+
+  return { items, errors }
 }
 
 function formatMemberLabel(m) {
@@ -75,7 +183,7 @@ function formatMemberLabel(m) {
   return parts.join(' ')
 }
 
-function createMemberCombobox({ getMembers, formatLabel, onSelect }) {
+function createMemberCombobox({ getMembers, formatLabel, placeholder = 'Gõ tên / mã / role để tìm người nhận…', widthStyle = 'min-width:250px;max-width:360px;' }) {
   let isOpen = false
   let activeIdx = -1
   let query = ''
@@ -84,10 +192,10 @@ function createMemberCombobox({ getMembers, formatLabel, onSelect }) {
   const inputEl = h('input', {
     type: 'text',
     class: 'input',
-    placeholder: 'Gõ tên / mã / role để tìm người nhận…',
+    placeholder,
     'aria-label': 'Gõ từ khóa và chọn người nhận acc chỉ định',
     autocomplete: 'off',
-    style: 'min-width:260px;max-width:380px;',
+    style: widthStyle,
     onfocus: () => openMenu(),
     oninput: (e) => {
       query = e.target.value.trim().toLowerCase()
@@ -118,7 +226,7 @@ function createMemberCombobox({ getMembers, formatLabel, onSelect }) {
 
   const menuEl = h('div', {
     style:
-      'position:fixed;z-index:9999;display:none;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,0.14);padding:4px;',
+      'position:fixed;z-index:10050;display:none;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,0.14);padding:4px;',
   })
 
   function getFiltered() {
@@ -160,11 +268,9 @@ function createMemberCombobox({ getMembers, formatLabel, onSelect }) {
 
   function chooseMember(m) {
     selectedId = String(m.id)
-    const label = formatLabel(m)
-    inputEl.value = label
+    inputEl.value = formatLabel(m)
     query = ''
     closeMenu()
-    if (onSelect) onSelect(selectedId, m)
   }
 
   function renderMenu() {
@@ -253,24 +359,211 @@ function createMemberCombobox({ getMembers, formatLabel, onSelect }) {
   }
 }
 
-export function renderDirectedAccountsTab(container, user) {
+export function renderDirectedAccountsTab(el, user) {
   let alive = true
-  let showAddBox = false
-  let savingAdd = false
-  let page = 1
-  let accounts = []
+  let rows = []
   let members = []
+  let page = 1
+  let defaultHours = DEFAULT_COOLDOWN_HOURS
+  let rtTimer = null
+  let searchTimer = null
+
   const selectedIds = new Set()
   const deletingIds = new Set()
-  let rtTimer = null
+  const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
-  const addFormWrap = h('div', { style: 'display:none;margin-top:12px;' })
-  const assignBar = h('div', {
-    style:
-      'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
+  const dateBar = h('div', {
+    class: 'toolbar',
+    style: 'margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;',
   })
-  const tableWrap = h('div', { style: 'margin-top:10px;' })
-  const pagerWrap = h('div', { style: 'margin-top:10px;' })
+
+  const datePicker = h('input', {
+    type: 'date',
+    class: 'input',
+    style: 'width:auto;',
+    value: f.date,
+    'aria-label': 'Chọn ngày xem lịch sử',
+    onchange: () => {
+      if (!datePicker.value) return
+      f.date = datePicker.value
+      f.storm = ''
+      page = 1
+      renderDateBar()
+      renderTable()
+    },
+  })
+
+  function exportDirectedCsv() {
+    const shown = applyFilterAndSort(rows)
+    if (!shown.length) {
+      return toast('Không có dữ liệu acc chỉ định để xuất CSV.', 'err')
+    }
+    const headers = [
+      'Ngày',
+      'Loại',
+      'Tài khoản',
+      'Mật khẩu',
+      'Key 2FA',
+      'Đang giao cho',
+      'Trạng thái',
+      'Lượt Done ngày',
+    ]
+    const lines = [headers.map(csvCell).join(',')]
+    for (const a of shown) {
+      const doneCount = doneRecordsOf(a).length
+      const cdSec = Number(a.cooldown_remaining_sec) || 0
+      const stateText = a.assigned_to_name
+        ? `Đang làm: ${a.assigned_to_name}`
+        : cdSec > 0
+        ? `Cooldown (${cdSec}s)`
+        : 'Sẵn sàng'
+      lines.push(
+        [
+          fullDateLabel(f.date),
+          TYPES[a.type] || a.type || '',
+          a.identifier || '',
+          a.secret_ref || '',
+          normalizeTotpSecret(a.totp_secret || ''),
+          a.assigned_to_name || 'Chưa giao',
+          stateText,
+          doneCount,
+        ]
+          .map(csvCell)
+          .join(',')
+      )
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `kho_acc_chi_dinh_${f.date}.csv`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast(`Đã xuất CSV (${shown.length} acc chỉ định).`, 'ok')
+  }
+
+  function renderDateBar() {
+    const today = vnDateStr(0)
+    datePicker.value = f.date
+    dateBar.replaceChildren(
+      h(
+        'div',
+        { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `btn btn-sm ${f.date === today ? 'btn-primary' : 'btn-ghost'}`,
+            onclick: () => {
+              if (f.date === today) return
+              f.date = today
+              f.storm = ''
+              page = 1
+              renderDateBar()
+              renderTable()
+            },
+          },
+          `Hôm nay (${shortDateLabel(today)})`
+        ),
+        datePicker
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          style: 'white-space:nowrap;',
+          onclick: exportDirectedCsv,
+        },
+        'Xuất CSV'
+      )
+    )
+  }
+
+  const search = h('input', {
+    type: 'search',
+    class: 'input',
+    placeholder: 'Tìm identifier, key 2FA, người nhận hoặc lỗi…',
+    style: 'min-width:200px;',
+    oninput: () => {
+      f.q = search.value.trim().toLowerCase()
+      page = 1
+      clearTimeout(searchTimer)
+      searchTimer = setTimeout(() => {
+        if (alive) renderTable()
+      }, 200)
+    },
+  })
+
+  const type = h(
+    'select',
+    {
+      class: 'input',
+      'aria-label': 'Lọc loại',
+      onchange: () => {
+        f.type = type.value
+        page = 1
+        renderTable()
+      },
+    },
+    h('option', { value: '' }, 'Mọi loại'),
+    ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v }, l))
+  )
+
+  const stateSel = h(
+    'select',
+    {
+      class: 'input',
+      'aria-label': 'Lọc trạng thái',
+      onchange: () => {
+        f.state = stateSel.value
+        page = 1
+        renderTable()
+      },
+    },
+    h('option', { value: '' }, 'Mọi trạng thái'),
+    ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l))
+  )
+
+  const stormSelect = h(
+    'select',
+    {
+      class: 'input',
+      'aria-label': 'Lọc khung Bão Vote',
+      onchange: () => {
+        f.storm = stormSelect.value
+        renderTable()
+      },
+    },
+    h('option', { value: '' }, 'Mọi khung giờ'),
+    h('option', { value: 'any_storm' }, '⚡ Đã vote giờ Bão (x2, x3, x5)'),
+    h('option', { value: 'normal_only' }, 'Giờ thường (x1 — ngoài Bão)')
+  )
+
+  const sortSelect = h(
+    'select',
+    {
+      class: 'input',
+      'aria-label': 'Sắp xếp',
+      onchange: () => {
+        f.sort = sortSelect.value
+        renderTable()
+      },
+    },
+    h('option', { value: 'default' }, 'Sắp xếp: Mặc định'),
+    h('option', { value: 'storm_desc' }, 'Hệ số Bão: Cao → Thấp'),
+    h('option', { value: 'done_desc' }, 'Số lượt Done: Nhiều → Ít'),
+    h('option', { value: 'cooldown_asc' }, 'Cooldown: Sắp hồi xong trước')
+  )
+
+  const fileInputHidden = h('input', {
+    type: 'file',
+    accept: '.csv,text/csv',
+    hidden: true,
+    onchange: onCsvFilePicked,
+  })
 
   const memberCombobox = createMemberCombobox({
     getMembers: () => members,
@@ -282,7 +575,7 @@ export function renderDirectedAccountsTab(container, user) {
     {
       type: 'button',
       class: 'btn btn-primary btn-sm',
-      onclick: handleAssign,
+      onclick: handleAssignSelected,
     },
     'Giao acc đã chọn'
   )
@@ -295,180 +588,374 @@ export function renderDirectedAccountsTab(container, user) {
       style: 'border:1px solid #fecaca;background:#fef2f2;color:#dc2626;',
       onclick: handleBulkDelete,
     },
-    'Xóa'
+    'Xóa đã chọn'
   )
 
-  function renderAddForm() {
-    if (!showAddBox) {
-      addFormWrap.style.display = 'none'
-      addFormWrap.replaceChildren()
-      return
+  const selectionLabel = h('span', { style: 'font-size:12.5px;font-weight:700;' }, 'Đã chọn: 0 acc')
+
+  const assignBar = h(
+    'div',
+    {
+      style:
+        'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
+    },
+    h('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, selectionLabel, memberCombobox.element, assignBtn, bulkDeleteBtn),
+    h('span', { class: 'muted', style: 'font-size:12px;' }, 'Giao hoặc đổi người nhận cho bất kỳ tài khoản nào')
+  )
+
+  const summaryLeft = h('span', {}, 'Đang tải…')
+  const summaryRight = h('span', { style: 'font-weight:600;' }, '')
+  const summary = h(
+    'div',
+    {
+      class: 'muted summary',
+      style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:8px 0;',
+    },
+    summaryLeft,
+    summaryRight
+  )
+
+  const box = h('div', { class: 'table-wrap' })
+
+  const prevPageBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm',
+      onclick: () => {
+        if (page <= 1) return
+        page -= 1
+        renderTable()
+      },
+    },
+    '« Trang trước'
+  )
+  const pageInfoSpan = h('span', { style: 'font-size:13px;font-weight:600;' }, 'Trang 1 / 1')
+  const nextPageBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-sm',
+      onclick: () => {
+        const totalPages = Math.max(1, Math.ceil(rows.length / ACCOUNTS_PER_PAGE))
+        if (page >= totalPages) return
+        page += 1
+        renderTable()
+      },
+    },
+    'Trang sau »'
+  )
+
+  const paginationBar = h(
+    'div',
+    {
+      style: 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;',
+    },
+    h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Mỗi trang tối đa ${ACCOUNTS_PER_PAGE} tài khoản`),
+    h('div', { style: 'display:flex;align-items:center;gap:8px;' }, prevPageBtn, pageInfoSpan, nextPageBtn)
+  )
+
+  el.append(
+    dateBar,
+    h(
+      'div',
+      { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px;' },
+      search,
+      type,
+      stateSel,
+      stormSelect,
+      sortSelect,
+      h(
+        'button',
+        {
+          class: 'btn btn-primary btn-plus push',
+          title: 'Thêm tài khoản chỉ định (bắt buộc nhập Password, 2FA tùy chọn)',
+          'aria-label': 'Thêm tài khoản chỉ định',
+          onclick: () => openForm(),
+        },
+        '+'
+      ),
+      h(
+        'button',
+        {
+          class: 'btn btn-ghost',
+          title: 'Import CSV (type, identifier, secret_ref; totp_secret tùy chọn)',
+          onclick: () => fileInputHidden.click(),
+        },
+        'Import CSV'
+      )
+    ),
+    fileInputHidden,
+    assignBar,
+    summary,
+    box,
+    paginationBar
+  )
+
+  renderDateBar()
+
+  async function importDirectedRows(items) {
+    await rpcAuthed('admin_create_directed_accounts', { p_items: items })
+    await broadcastBoardChanged('accounts')
+    await loadAll()
+  }
+
+  async function onCsvFilePicked() {
+    const fl = fileInputHidden.files?.[0]
+    fileInputHidden.value = ''
+    if (!fl) return
+    try {
+      const text = await fl.text()
+      const { items, errors } = parseDirectedCsvText(text)
+      if (!items.length) {
+        return toast(errors[0] || 'Không có dòng hợp lệ (cần đủ tài khoản và mật khẩu).', 'err')
+      }
+      await importDirectedRows(items)
+      toast(
+        `Đã import ${items.length} acc chỉ định${errors.length ? ` | Bỏ qua ${errors.length} dòng thiếu thông tin` : ''}.`,
+        errors.length ? 'err' : 'ok'
+      )
+    } catch (err) {
+      toast(err.message, 'err')
+    }
+  }
+
+  function openForm(item = null) {
+    const typeSel = h(
+      'select',
+      { class: 'input' },
+      ...Object.entries(TYPES).map(([v, l]) => h('option', { value: v, selected: (item?.type || 'gmail') === v }, l))
+    )
+    const identifier = h('input', {
+      class: 'input',
+      value: item?.identifier ?? '',
+      maxLength: 200,
+      placeholder: 'Ví dụ: acc.chinh@gmail.com hoặc UID',
+    })
+    const secret = h('input', {
+      class: 'input',
+      value: item?.secret_ref ?? '',
+      autocomplete: 'off',
+      placeholder: 'Bắt buộc nhập mật khẩu / secret_ref',
+    })
+    const totpSecret = h('input', {
+      class: 'input',
+      style: 'font-family:monospace;',
+      placeholder: 'Tùy chọn: Key 2FA (Base32 hoặc otpauth://…)',
+      value: item?.totp_secret ?? '',
+      autocomplete: 'off',
+    })
+    const statusSel = h(
+      'select',
+      { class: 'input' },
+      ...Object.entries(ACCOUNT_STATUS).map(([v, l]) =>
+        h('option', { value: v, selected: (item?.status ?? 'available') === v }, l)
+      )
+    )
+    const hours = h('input', {
+      class: 'input',
+      type: 'number',
+      min: 0,
+      value: item?.cooldown_hours ?? defaultHours,
+    })
+    const preset = (value, label) =>
+      h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { hours.value = value } }, label)
+
+    const initialAssigneeId = item?.assigned_to_user_id ? String(item.assigned_to_user_id) : ''
+    let unassignChecked = false
+
+    const assigneeCombobox = createMemberCombobox({
+      getMembers: () => members,
+      formatLabel: formatMemberLabel,
+      placeholder: 'Gõ tên / mã / role để đổi người được giao…',
+      widthStyle: 'flex:1;min-width:220px;',
+    })
+    if (initialAssigneeId) {
+      assigneeCombobox.setValue(initialAssigneeId)
     }
 
-    addFormWrap.style.display = ''
-    const typeSelect = h(
-      'select',
-      { class: 'input', style: 'max-width:120px;' },
-      h('option', { value: 'fb' }, 'FB'),
-      h('option', { value: 'gmail' }, 'Gmail')
-    )
-    const idInput = h('input', {
-      class: 'input',
-      type: 'text',
-      placeholder: 'Tài khoản (email / UID)',
-      style: 'flex:1;min-width:190px;',
-    })
-    const passInput = h('input', {
-      class: 'input',
-      type: 'text',
-      placeholder: 'Mật khẩu / secret_ref (tùy chọn)',
-      style: 'flex:1;min-width:170px;',
-    })
-    const secretInput = h('input', {
-      class: 'input',
-      type: 'text',
-      placeholder: '2FA secret (tùy chọn)',
-      style: 'flex:1;min-width:170px;',
-    })
-
-    const submitBtn = h(
-      'button',
-      {
-        type: 'submit',
-        class: 'btn btn-primary btn-sm',
-        disabled: savingAdd,
-      },
-      savingAdd ? 'Đang lưu…' : 'Lưu acc'
-    )
-
-    const cancelBtn = h(
+    const clearAssigneeBtn = h(
       'button',
       {
         type: 'button',
         class: 'btn btn-ghost btn-sm',
         onclick: () => {
-          showAddBox = false
-          renderAddForm()
+          assigneeCombobox.setValue('')
+          unassignChecked = true
+          toast('Đã chọn bỏ gán người nhận khi lưu.', 'ok')
         },
       },
-      'Đóng'
+      'Bỏ giao'
     )
 
-    const form = h(
-      'form',
-      {
-        style:
-          'display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
-        onsubmit: async (e) => {
-          e.preventDefault()
-          if (savingAdd) return
-          const identifier = idInput.value.trim()
-          if (!identifier) {
-            toast('Vui lòng nhập tài khoản (email / UID).', 'err')
-            idInput.focus()
-            return
-          }
-          savingAdd = true
-          submitBtn.disabled = true
-          try {
-            await rpcAuthed('admin_create_directed_accounts', {
-              p_items: [
-                {
-                  type: typeSelect.value,
-                  identifier,
-                  secret_ref: passInput.value.trim(),
-                  totp_secret: secretInput.value.trim() || null,
-                },
-              ],
-            })
-            toast('Đã thêm acc chỉ định.', 'ok')
-            idInput.value = ''
-            passInput.value = ''
-            secretInput.value = ''
-            showAddBox = false
-            renderAddForm()
-            await broadcastBoardChanged('accounts')
-            await loadAll()
-          } catch (err) {
-            toast(err.message, 'err')
-          } finally {
-            savingAdd = false
-            submitBtn.disabled = false
-          }
-        },
-      },
-      typeSelect,
-      idInput,
-      passInput,
-      secretInput,
-      submitBtn,
-      cancelBtn
+    const assigneeRow = h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' },
+      assigneeCombobox.element,
+      item?.id ? clearAssigneeBtn : null
     )
 
-    addFormWrap.replaceChildren(form)
-    idInput.focus()
-  }
-
-  function openImportDialog() {
-    const textarea = h('textarea', {
-      class: 'input',
-      rows: '7',
-      placeholder:
-        'Mỗi dòng 1 acc (type,identifier,secret_ref,totp_secret):\nfb,1000123456,PassFb@123,2FA_SECRET\ngmail,mail@gmail.com,PassMail@123,',
-      style: 'width:100%;font-family:monospace;font-size:12.5px;',
-    })
-    const fileInput = h('input', {
-      type: 'file',
-      accept: '.csv,.txt,text/csv,text/plain',
-      onchange: async (e) => {
-        const file = e.target.files?.[0]
-        if (!file) return
-        textarea.value = await file.text()
-      },
-    })
-
-    const confirmBtn = h(
+    const saveBtn = h(
       'button',
       {
-        type: 'button',
-        class: 'btn btn-primary btn-sm',
+        class: 'btn btn-primary',
         onclick: async () => {
-          const rows = parseImportRows(textarea.value)
-          if (!rows.length) {
-            return toast('Không có dòng hợp lệ để import.', 'err')
-          }
-          confirmBtn.disabled = true
+          const idenVal = identifier.value.trim()
+          const passVal = secret.value.trim()
+          const cleanTotp = normalizeTotpSecret(totpSecret.value)
+
+          if (!idenVal) return toast('Vui lòng nhập tài khoản (identifier).', 'err')
+          if (!passVal) return toast('Bắt buộc nhập mật khẩu (secret_ref).', 'err')
+          if (!(Number(hours.value) >= 0)) return toast('Chu kỳ cooldown không hợp lệ.', 'err')
+
+          saveBtn.disabled = true
           try {
-            await rpcAuthed('admin_create_directed_accounts', { p_items: rows })
-            dlg.close()
-            toast(`Đã import ${rows.length} acc chỉ định.`, 'ok')
+            const chosenAssigneeId = assigneeCombobox.getValue()
+            if (item?.id) {
+              await rpcAuthed('admin_update_account', {
+                p_id: item.id,
+                p_type: typeSel.value,
+                p_identifier: idenVal,
+                p_secret_ref: passVal,
+                p_totp_secret: cleanTotp || null,
+                p_status: statusSel.value,
+                p_cooldown_hours: Number(hours.value),
+              })
+
+              if (chosenAssigneeId && chosenAssigneeId !== initialAssigneeId) {
+                await rpcAuthed('admin_assign_directed_accounts', {
+                  p_account_ids: [item.id],
+                  p_target_user_id: chosenAssigneeId,
+                  p_admin_code: user?.code || null,
+                })
+              } else if (!chosenAssigneeId && unassignChecked && initialAssigneeId) {
+                await rpcAuthed('admin_unassign_directed_account', {
+                  p_account_id: item.id,
+                  p_admin_code: user?.code || null,
+                }).catch(() => null)
+              }
+
+              toast('Đã cập nhật acc chỉ định.', 'ok')
+            } else {
+              await rpcAuthed('admin_create_directed_accounts', {
+                p_items: [
+                  {
+                    type: typeSel.value,
+                    identifier: idenVal,
+                    secret_ref: passVal,
+                    totp_secret: cleanTotp || null,
+                  },
+                ],
+              })
+              if (chosenAssigneeId) {
+                const refreshed = await rpcAuthed('admin_list_directed_accounts')
+                const created = (Array.isArray(refreshed) ? refreshed : []).find(
+                  (r) => (r.identifier || '').toLowerCase() === idenVal.toLowerCase()
+                )
+                if (created?.id) {
+                  await rpcAuthed('admin_assign_directed_accounts', {
+                    p_account_ids: [created.id],
+                    p_target_user_id: chosenAssigneeId,
+                    p_admin_code: user?.code || null,
+                  })
+                }
+              }
+              toast('Đã thêm acc chỉ định.', 'ok')
+            }
             await broadcastBoardChanged('accounts')
+            d.close()
             await loadAll()
           } catch (err) {
             toast(err.message, 'err')
-            confirmBtn.disabled = false
+            saveBtn.disabled = false
           }
         },
       },
-      'Import'
+      'Lưu'
     )
 
-    const dlg = openDialog(
-      'Import CSV Kho Acc Chỉ Định',
-      h('div', { style: 'display:flex;flex-direction:column;gap:10px;' }, fileInput, textarea),
-      [confirmBtn]
+    const d = openDialog(
+      item ? 'Sửa tài khoản chỉ định' : 'Thêm tài khoản chỉ định',
+      h(
+        'div',
+        { class: 'form' },
+        field('Loại', typeSel),
+        field('Identifier (tên đăng nhập / email)', identifier),
+        field('Mật khẩu (secret_ref) *', secret, 'Bắt buộc nhập mật khẩu của tài khoản.'),
+        field('Key 2FA (Secret TOTP)', totpSecret, 'Tùy chọn — có thể để trống nếu chưa có 2FA.'),
+        field(
+          'Người được giao',
+          assigneeRow,
+          item?.assigned_to_name
+            ? `Hiện đang giao cho: ${item.assigned_to_name}. Gõ để đổi sang người khác hoặc bấm "Bỏ giao".`
+            : 'Tùy chọn — gõ tên/mã để giao ngay khi lưu.'
+        ),
+        field('Trạng thái', statusSel),
+        field(
+          'Chu kỳ đếm ngược sau khi done',
+          h(
+            'div',
+            { class: 'inline' },
+            hours,
+            h('span', {}, 'giờ'),
+            preset(defaultHours, `${hoursText(defaultHours)} (mặc định)`),
+            ...COOLDOWN_PRESETS.map((v) => preset(v, hoursText(v)))
+          )
+        )
+      ),
+      [saveBtn],
+      { onClose: () => assigneeCombobox.destroy() }
     )
   }
 
-  async function handleAssign() {
+  function openHistory(a) {
+    const recs = doneRecordsOf(a)
+    const tableRows = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
+      const rec = recs[idx]
+      const runNum = idx + 1
+      if (rec) {
+        const timeIso = rec.event_at || rec.completed_at || rec.checked_at
+        const mult = Number(rec.storm_multiplier) || 1
+        return h(
+          'tr',
+          {},
+          h('td', {}, h('strong', {}, `Lần ${runNum}`)),
+          h('td', {}, rec.member_name || a.assigned_to_name || '—'),
+          h('td', {}, formatTimeVN(timeIso)),
+          h('td', {}, mult > 1 ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})` : 'Thường (x1)')
+        )
+      }
+      return h(
+        'tr',
+        {},
+        h('td', { class: 'muted' }, `Lần ${runNum}`),
+        h('td', { class: 'muted' }, 'Chưa có'),
+        h('td', { class: 'muted' }, '—'),
+        h('td', { class: 'muted' }, '—')
+      )
+    })
+
+    openDialog(
+      `Chi tiết ngày ${shortDateLabel(f.date)} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
+      h(
+        'div',
+        { class: 'table-wrap' },
+        h(
+          'table',
+          { class: 'table' },
+          h('thead', {}, h('tr', {}, ...['Lần', 'Người thực hiện', 'Giờ Done', 'Khung Bão'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, tableRows)
+        )
+      ),
+      []
+    )
+  }
+
+  async function handleAssignSelected() {
     const targetUserId = memberCombobox.getValue()
     const ids = [...selectedIds]
-    if (!ids.length) {
-      return toast('Hãy chọn ít nhất 1 acc chỉ định.', 'err')
-    }
-    if (!targetUserId) {
-      return toast('Hãy gõ và chọn tài khoản người nhận.', 'err')
-    }
+    if (!ids.length) return toast('Hãy chọn ít nhất 1 acc chỉ định.', 'err')
+    if (!targetUserId) return toast('Hãy gõ và chọn người nhận.', 'err')
 
     assignBtn.disabled = true
     try {
@@ -489,210 +976,290 @@ export function renderDirectedAccountsTab(container, user) {
     }
   }
 
-  async function handleDeleteSingle(acc) {
-    if (!acc?.id || deletingIds.has(acc.id)) return
+  async function removeSingle(a) {
+    if (!a?.id || deletingIds.has(a.id)) return
     const ok = await confirmDialog(
-      `Xóa hẳn tài khoản "${acc.identifier}" khỏi hệ thống? Hành động này không thể hoàn tác.`,
+      `Xóa hẳn tài khoản "${a.identifier}" khỏi hệ thống? Hành động này không thể hoàn tác.`,
       'Xóa hẳn'
     )
     if (!ok) return
-
-    deletingIds.add(acc.id)
+    deletingIds.add(a.id)
     renderTable()
     try {
-      await rpcAuthed('admin_delete_account', { p_id: acc.id })
-      selectedIds.delete(acc.id)
-      toast(`Đã xóa hẳn "${acc.identifier}".`, 'ok')
+      await rpcAuthed('admin_delete_account', { p_id: a.id })
+      selectedIds.delete(a.id)
+      toast(`Đã xóa hẳn "${a.identifier}".`, 'ok')
       await broadcastBoardChanged('accounts')
       await loadAll()
     } catch (err) {
       toast(err.message, 'err')
     } finally {
-      deletingIds.delete(acc.id)
+      deletingIds.delete(a.id)
       if (alive) renderTable()
     }
   }
 
   async function handleBulkDelete() {
     const ids = [...selectedIds]
-    if (!ids.length) {
-      return toast('Hãy chọn ít nhất 1 acc để xóa.', 'err')
-    }
+    if (!ids.length) return toast('Hãy chọn ít nhất 1 acc để xóa.', 'err')
     const ok = await confirmDialog(
       `Xóa hẳn ${ids.length} tài khoản đã chọn khỏi hệ thống? Hành động này không thể hoàn tác.`,
       'Xóa hẳn'
     )
     if (!ok) return
-
     bulkDeleteBtn.disabled = true
-    let deletedCount = 0
-    let failedCount = 0
-
+    let okCount = 0
+    let failCount = 0
     try {
       for (const id of ids) {
         try {
           await rpcAuthed('admin_delete_account', { p_id: id })
           selectedIds.delete(id)
-          deletedCount++
+          okCount++
         } catch {
-          failedCount++
+          failCount++
         }
       }
       await broadcastBoardChanged('accounts')
       await loadAll()
-      if (failedCount > 0) {
-        toast(`Đã xóa hẳn ${deletedCount}/${ids.length} acc (${failedCount} lỗi).`, 'err')
-      } else {
-        toast(`Đã xóa hẳn ${deletedCount} acc chỉ định.`, 'ok')
-      }
-    } catch (err) {
-      toast(err.message, 'err')
+      toast(
+        failCount ? `Đã xóa hẳn ${okCount}/${ids.length} acc (${failCount} lỗi).` : `Đã xóa hẳn ${okCount} acc.`,
+        failCount ? 'err' : 'ok'
+      )
     } finally {
       bulkDeleteBtn.disabled = false
     }
   }
 
-  function renderAssignBar() {
-    bulkDeleteBtn.disabled = selectedIds.size === 0 || bulkDeleteBtn.disabled
-    assignBar.replaceChildren(
-      h(
-        'div',
-        { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
-        h('span', { style: 'font-size:12.5px;font-weight:700;' }, `Đã chọn: ${selectedIds.size} acc`),
-        memberCombobox.element,
-        assignBtn,
-        selectedIds.size > 0 ? bulkDeleteBtn : null
-      ),
-      h('span', { class: 'muted', style: 'font-size:12px;' }, 'Giao được cho bất kỳ tài khoản nào')
+  function applyFilterAndSort(source) {
+    const filtered = source.filter((a) => {
+      if (f.type && a.type !== f.type) return false
+      if (f.state) {
+        const cdSec = Number(a.cooldown_remaining_sec) || 0
+        if (f.state === 'assigned' && !a.assigned_to_name) return false
+        if (f.state === 'cooldown' && cdSec <= 0) return false
+        if (f.state === 'free' && (a.assigned_to_name || cdSec > 0)) return false
+        if (f.state === 'off' && !['locked', 'disabled', 'error'].includes(a.status || '')) return false
+      }
+      if (f.q) {
+        const matchId = (a.identifier || '').toLowerCase().includes(f.q)
+        const matchPass = (a.secret_ref || '').toLowerCase().includes(f.q)
+        const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
+        const matchHolder = (a.assigned_to_name || '').toLowerCase().includes(f.q)
+        if (!matchId && !matchPass && !matchTotp && !matchHolder) return false
+      }
+      if (f.storm) {
+        const recs = doneRecordsOf(a)
+        const hasStorm = recs.some((r) => (Number(r.storm_multiplier) || 1) > 1)
+        if (f.storm === 'any_storm' && !hasStorm) return false
+        if (f.storm === 'normal_only' && (hasStorm || !recs.length)) return false
+      }
+      return true
+    })
+
+    if (f.sort === 'storm_desc') return [...filtered].sort((a, b) => maxStormMultiplier(b) - maxStormMultiplier(a))
+    if (f.sort === 'done_desc') return [...filtered].sort((a, b) => doneRecordsOf(b).length - doneRecordsOf(a).length)
+    if (f.sort === 'cooldown_asc') {
+      return [...filtered].sort(
+        (a, b) => (Number(a.cooldown_remaining_sec) || Number.MAX_SAFE_INTEGER) - (Number(b.cooldown_remaining_sec) || Number.MAX_SAFE_INTEGER)
+      )
+    }
+    return filtered
+  }
+
+  function totpAndPassCell(a) {
+    const secret = normalizeTotpSecret(a.totp_secret || '')
+    const pass = a.secret_ref || ''
+    let shown = false
+    const valSpan = h(
+      'code',
+      {
+        style: 'font-size:11px;background:#f1f5f9;padding:2px 6px;border-radius:4px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle;',
+        title: `MK: ${pass || '—'} | 2FA: ${secret || 'Chưa có'}`,
+      },
+      secret ? '••••••' : 'Chưa có'
+    )
+    const toggleBtn = secret
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-xs',
+            style: 'font-size:11px;padding:1px 5px;',
+            onclick: () => {
+              shown = !shown
+              valSpan.textContent = shown ? `${pass ? `${pass} • ` : ''}${secret}` : '••••••'
+              toggleBtn.textContent = shown ? 'Ẩn' : 'Hiện'
+            },
+          },
+          'Hiện'
+        )
+      : null
+    const cpBtn =
+      secret || pass
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              style: 'font-size:11px;padding:1px 5px;',
+              onclick: async () => {
+                const ok = await copyText(secret || pass)
+                toast(ok ? 'Đã copy 2FA/MK' : 'Không copy được', ok ? 'ok' : 'err')
+              },
+            },
+            'Copy'
+          )
+        : null
+    return h('div', { style: 'display:inline-flex;align-items:center;gap:4px;' }, valSpan, toggleBtn, cpBtn)
+  }
+
+  function stateCell(a) {
+    if (a.assigned_to_name) return tag(`Đang làm: ${a.assigned_to_name}`, 'assigned')
+    const cdSec = Number(a.cooldown_remaining_sec) || 0
+    if (cdSec > 0 && a.available_at) {
+      const t = tag(countdownClock(a.available_at) || STATES.free, 'cooldown')
+      t.dataset.until = a.available_at
+      return t
+    }
+    return tag(STATES.free, 'free')
+  }
+
+  function progressCell(a) {
+    const doneCount = doneRecordsOf(a).length
+    const badges = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
+      const runNum = idx + 1
+      const done = idx < doneCount
+      return h(
+        'span',
+        {
+          style: done
+            ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;'
+            : 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;background:#f1f5f9;color:#94a3b8;',
+        },
+        done ? `L${runNum} ✓` : `L${runNum}`
+      )
+    })
+    return h(
+      'div',
+      {
+        style: 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;cursor:pointer;',
+        onclick: () => openHistory(a),
+      },
+      ...badges,
+      h('span', { class: 'muted', style: 'font-size:12px;margin-left:4px;' }, `(${doneCount}/${MAX_DAILY_RUNS})`)
     )
   }
 
   function renderTable() {
-    renderAssignBar()
+    selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
+    bulkDeleteBtn.disabled = selectedIds.size === 0 || bulkDeleteBtn.disabled
 
-    if (!accounts.length) {
-      tableWrap.replaceChildren(h('p', { class: 'notice' }, 'Chưa có acc nào trong Kho Acc Chỉ Định.'))
-      pagerWrap.replaceChildren()
-      return
-    }
-
-    const totalPages = Math.max(1, Math.ceil(accounts.length / PAGE_SIZE))
+    const shown = applyFilterAndSort(rows)
+    const totalCount = shown.length
+    const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
     if (page > totalPages) page = totalPages
-    const slice = accounts.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+    const startIdx = totalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
+    const endIdx = Math.min(totalCount, page * ACCOUNTS_PER_PAGE)
+    const pageSlice = shown.slice((page - 1) * ACCOUNTS_PER_PAGE, page * ACCOUNTS_PER_PAGE)
 
-    const tbody = h('tbody')
-    for (const acc of slice) {
-      const cdSec = Number(acc.cooldown_remaining_sec) || 0
-      const isAvail = cdSec <= 0 && !['locked', 'error', 'disabled', 'checkpoint', 'off'].includes(acc.status || '')
-      const isDeleting = deletingIds.has(acc.id)
+    const totalDonePage = pageSlice.reduce((s, a) => s + doneRecordsOf(a).length, 0)
+    const totalStormPage = pageSlice.reduce(
+      (s, a) => s + doneRecordsOf(a).filter((r) => (Number(r.storm_multiplier) || 1) > 1).length,
+      0
+    )
 
-      const chk = h('input', {
-        type: 'checkbox',
-        checked: selectedIds.has(acc.id),
-        onchange: (e) => {
-          if (e.target.checked) selectedIds.add(acc.id)
-          else selectedIds.delete(acc.id)
-          renderAssignBar()
-        },
-      })
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}).`
+    summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
+    pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
+    prevPageBtn.disabled = page <= 1
+    nextPageBtn.disabled = page >= totalPages
 
-      tbody.append(
+    const allChecked = pageSlice.length > 0 && pageSlice.every((a) => selectedIds.has(a.id))
+    const someChecked = pageSlice.some((a) => selectedIds.has(a.id))
+    const selectAllCb = h('input', {
+      type: 'checkbox',
+      'aria-label': 'Chọn tất cả acc chỉ định trang này',
+      checked: allChecked,
+      onchange: (e) => {
+        if (e.target.checked) pageSlice.forEach((a) => selectedIds.add(a.id))
+        else pageSlice.forEach((a) => selectedIds.delete(a.id))
+        renderTable()
+      },
+    })
+    selectAllCb.indeterminate = !allChecked && someChecked
+
+    box.replaceChildren(
+      h(
+        'table',
+        { class: 'table' },
         h(
-          'tr',
+          'thead',
           {},
-          h('td', {}, chk),
-          h('td', {}, h('strong', {}, (acc.type || 'acc').toUpperCase())),
-          h('td', {}, acc.identifier || '—'),
-          h('td', {}, acc.secret_ref ? h('code', { style: 'font-size:12px;' }, acc.secret_ref) : '—'),
-          h('td', {}, acc.totp_secret ? h('code', { style: 'font-size:12px;' }, acc.totp_secret) : '—'),
-          h('td', {}, acc.assigned_to_name || 'Chưa giao'),
           h(
-            'td',
+            'tr',
             {},
-            h(
-              'span',
-              { style: `font-weight:700;font-size:12px;color:${isAvail ? '#15803d' : '#b45309'};` },
-              isAvail ? 'Sẵn sàng' : `Cooldown ${formatRemain(cdSec)}`
-            )
-          ),
-          h(
-            'td',
-            { class: 'row-actions' },
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'btn btn-ghost btn-sm btn-text-danger',
-                disabled: isDeleting,
-                onclick: () => handleDeleteSingle(acc),
-              },
-              isDeleting ? '…' : 'Xóa'
+            h('th', { style: 'width:36px;' }, selectAllCb),
+            ...['Loại', 'Tài khoản', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map(
+              (t) => h('th', {}, t)
             )
           )
-        )
-      )
-    }
-
-    tableWrap.replaceChildren(
-      h(
-        'div',
-        { class: 'table-wrap' },
+        ),
         h(
-          'table',
-          { class: 'table' },
-          h(
-            'thead',
-            {},
-            h(
+          'tbody',
+          {},
+          pageSlice.map((a) => {
+            const rowCb = h('input', {
+              type: 'checkbox',
+              checked: selectedIds.has(a.id),
+              onchange: (e) => {
+                if (e.target.checked) selectedIds.add(a.id)
+                else selectedIds.delete(a.id)
+                renderTable()
+              },
+            })
+            const stormRec = doneRecordsOf(a).find((r) => (Number(r.storm_multiplier) || 1) > 1)
+            const stormCell = stormRec
+              ? h(
+                  'span',
+                  {
+                    style:
+                      'display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#fef3c7;color:#92400e;',
+                  },
+                  `⚡ x${stormRec.storm_multiplier} (${stormRec.storm_window || 'Giờ Bão'})`
+                )
+              : h('span', { class: 'muted', style: 'font-size:12px;' }, 'Thường (x1)')
+
+            return h(
               'tr',
               {},
-              ...['', 'Loại', 'Tài khoản', 'Mật khẩu', '2FA', 'Đang giao cho', 'Trạng thái', ''].map((t) =>
-                h('th', {}, t)
+              h('td', {}, rowCb),
+              h('td', {}, typeBadge(a.type)),
+              h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
+              h('td', {}, totpAndPassCell(a)),
+              h('td', {}, stateCell(a)),
+              h('td', {}, stormCell),
+              h('td', {}, progressCell(a)),
+              h(
+                'td',
+                { class: 'row-actions' },
+                h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
+                h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
+                h(
+                  'button',
+                  {
+                    class: 'btn btn-ghost btn-sm btn-text-danger',
+                    disabled: deletingIds.has(a.id),
+                    onclick: () => removeSingle(a),
+                  },
+                  deletingIds.has(a.id) ? '…' : 'Xóa'
+                )
               )
             )
-          ),
-          tbody
+          })
         )
       )
     )
-
-    if (totalPages > 1) {
-      pagerWrap.replaceChildren(
-        h(
-          'div',
-          { style: 'display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:12.5px;' },
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'btn btn-ghost btn-xs',
-              disabled: page <= 1,
-              onclick: () => {
-                page -= 1
-                renderTable()
-              },
-            },
-            '« Trước'
-          ),
-          h('strong', {}, `Trang ${page} / ${totalPages}`),
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'btn btn-ghost btn-xs',
-              disabled: page >= totalPages,
-              onclick: () => {
-                page += 1
-                renderTable()
-              },
-            },
-            'Sau »'
-          )
-        )
-      )
-    } else {
-      pagerWrap.replaceChildren()
-    }
   }
 
   async function loadAll() {
@@ -702,76 +1269,41 @@ export function renderDirectedAccountsTab(container, user) {
         rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
       if (!alive) return
-      accounts = Array.isArray(accList) ? accList : []
+      rows = Array.isArray(accList) ? accList : []
       members = Array.isArray(memList) ? memList : []
+      const validIds = new Set(rows.map((r) => r.id))
+      for (const id of [...selectedIds]) {
+        if (!validIds.has(id)) selectedIds.delete(id)
+      }
       memberCombobox.refresh()
       renderTable()
     } catch (err) {
-      if (alive) {
-        toast(err.message, 'err')
-        tableWrap.replaceChildren(
-          h('p', { class: 'notice notice-err' }, `Lỗi tải Kho Acc Chỉ Định: ${err.message}`)
-        )
-      }
+      if (alive) toast(err.message, 'err')
     }
   }
 
-  const headerEl = h(
-    'div',
-    {
-      class: 'team-dash-header',
-      style: 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;',
-    },
-    h('h3', { style: 'margin:0;' }, 'Kho Acc Chỉ Định'),
-    h(
-      'div',
-      { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-primary btn-sm',
-          onclick: () => {
-            showAddBox = !showAddBox
-            renderAddForm()
-          },
-        },
-        showAddBox ? 'Đóng khung thêm' : '+ Thêm acc'
-      ),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: openImportDialog }, 'Import'),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-ghost btn-sm',
-          onclick: () => {
-            page = 1
-            loadAll()
-          },
-        },
-        'Làm mới'
-      )
-    )
-  )
+  const tick = setInterval(() => {
+    if (document.hidden) return
+    el.querySelectorAll('[data-until]').forEach((n) => {
+      n.textContent = countdownClock(n.dataset.until) || STATES.free
+    })
+  }, 1000)
 
-  const card = h('div', { class: 'team-dash-card' }, headerEl, addFormWrap, assignBar, tableWrap, pagerWrap)
-  container.append(card)
-
-  const unsubRt = onBoardChanged(() => {
+  const unsubRealtime = onBoardChanged(() => {
     clearTimeout(rtTimer)
     rtTimer = setTimeout(() => {
       if (alive && !document.hidden) loadAll()
     }, 1500)
   }, ['accounts', 'assignments'])
 
-  renderAssignBar()
   loadAll()
 
   return () => {
     alive = false
+    clearInterval(tick)
     clearTimeout(rtTimer)
-    unsubRt()
+    clearTimeout(searchTimer)
+    unsubRealtime()
     memberCombobox.destroy()
-    card.remove()
   }
 }

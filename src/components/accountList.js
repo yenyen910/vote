@@ -79,37 +79,8 @@ export function mountAccountList(el) {
     },
   })
 
-  let directedCtrl = null
-
-  function arrangeBoxes() {
-    const directedEl = directedCtrl?.element
-    const baseOrder = prevHasReadyPersonal
-      ? [personal.root, sharedBox]
-      : [sharedBox, personal.root]
-
-    if (!directedEl || !directedState?.visible) {
-      layout.replaceChildren(...baseOrder)
-      return
-    }
-
-    if (directedState.hasAvailable) {
-      // Có acc chỉ định khả dụng -> đẩy lên trên cùng
-      layout.replaceChildren(directedEl, ...baseOrder)
-    } else if (directedState.shouldCollapseBelowTotal) {
-      // Toàn bộ acc chỉ định cooldown > 5m -> thu gọn và nằm dưới khung Tổng (nếu có [data-total-box])
-      const totalBox = layout.querySelector('[data-total-box]') || el.querySelector('[data-total-box]')
-      layout.replaceChildren(...baseOrder)
-      if (totalBox && totalBox.parentElement === layout) {
-        totalBox.insertAdjacentElement('afterend', directedEl)
-      } else {
-        layout.append(directedEl)
-      }
-    } else {
-      layout.replaceChildren(...baseOrder)
-    }
-  }
-
-  directedCtrl = mountDirectedWorkBox(layout, {
+  // Tạo directedCtrl trước để lấy đúng directedCtrl.element duy nhất
+  const directedCtrl = mountDirectedWorkBox(null, {
     onStateChange: (nextDirState) => {
       directedState = nextDirState
       arrangeBoxes()
@@ -119,10 +90,32 @@ export function mountAccountList(el) {
     },
   })
 
+  function arrangeBoxes() {
+    const directedEl = directedCtrl?.element
+    const personalOrder = prevHasReadyPersonal
+      ? [personal.root, sharedBox]
+      : [sharedBox, personal.root]
+
+    if (!directedEl || !directedState?.visible) {
+      layout.replaceChildren(...personalOrder)
+      return
+    }
+
+    if (directedState.allCooldownOver5Min) {
+      // Tất cả acc chỉ định cooldown > 5 phút -> thu gọn Acc Chỉ Định và đẩy Khung chung lên trên
+      const withoutShared = personalOrder.filter((node) => node !== sharedBox)
+      layout.replaceChildren(sharedBox, directedEl, ...withoutShared)
+    } else {
+      // Có acc chỉ định khả dụng hoặc cooldown <= 5 phút -> ưu tiên Acc Chỉ Định lên trên
+      layout.replaceChildren(directedEl, ...personalOrder)
+    }
+  }
+
   el.append(
     h('header', { class: 'col-head' }, h('h2', { class: 'col-title' }, 'Tài khoản của bạn')),
     layout,
   )
+  arrangeBoxes()
 
   function updateIdleBadge(isActive) {
     if (!isActive || idleRemainingSec <= 0) {
@@ -310,7 +303,6 @@ export function mountAccountList(el) {
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
 
-      // Sau khi Done 1 acc ở khung chung: kiểm tra khung Chỉ Định
       const latestDir = await directedCtrl?.refresh(true)
       const nextDirState = evaluateDirectedState(latestDir || [])
       directedState = nextDirState
