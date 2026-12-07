@@ -1,6 +1,7 @@
 import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
 import { mountStormBanner } from './stormBanner.js'
+import { mountActiveMembersHeaderBadge } from './activeMembersHeaderBadge.js'
 
 const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Admin',
@@ -16,8 +17,19 @@ export function renderShell(root, user, onLogout, menu = []) {
   const main = h('main', { class: 'page' }, stormHost)
   const stopStormBanner = mountStormBanner(stormHost)
 
-  const handleLogout = () => {
+  const headerRight = h('div', {
+    class: 'topbar-right',
+    style: 'display:flex;align-items:center;gap:10px;',
+  })
+  const stopActiveBadge = mountActiveMembersHeaderBadge(headerRight, { windowMinutes: 15 })
+
+  const cleanupShell = () => {
+    if (typeof stopActiveBadge === 'function') stopActiveBadge()
     if (typeof stopStormBanner === 'function') stopStormBanner()
+  }
+
+  const handleLogout = () => {
+    cleanupShell()
     onLogout()
   }
 
@@ -39,6 +51,8 @@ export function renderShell(root, user, onLogout, menu = []) {
     h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
   const who = h('div', { class: 'who' }, btn, pop)
 
+  headerRight.append(who)
+
   const onDoc = (e) => { if (!who.contains(e.target)) close() }
   const onKey = (e) => { if (e.key === 'Escape') close() }
   function open() {
@@ -50,6 +64,6 @@ export function renderShell(root, user, onLogout, menu = []) {
     document.removeEventListener('click', onDoc); document.removeEventListener('keydown', onKey)
   }
 
-  root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Đại hội Cổ Đông'), who), main)
-  return { main, stopStormBanner }
+  root.append(h('header', { class: 'topbar' }, h('strong', { class: 'brand' }, 'Đại hội Cổ Đông'), headerRight), main)
+  return { main, stopStormBanner, cleanup: cleanupShell }
 }

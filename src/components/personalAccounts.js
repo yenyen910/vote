@@ -1,7 +1,11 @@
 import { h } from '../utils/dom.js'
 import { addPersonalAccount, completePersonalAccount, deletePersonalAccount } from '../services/member.js'
 import { accountCard } from './accountCard.js'
+import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
+
+const ACTIVE_LIMIT = 2
+const PAGE_SIZE = 5
 
 function formatCountdown(ms) {
   const totalSec = Math.max(0, Math.ceil(ms / 1000))
@@ -11,9 +15,77 @@ function formatCountdown(ms) {
   return `${hh}:${mm}:${ss}`
 }
 
+function getDisplayName(it) {
+  return it?.mode === 'alias' ? (it.label || '') : (it.identifier || '')
+}
+
+function getDisplayPass(it) {
+  if (it?.mode === 'alias') return ''
+  return it?.secret_ref || it?.password || ''
+}
+
+function parseCsvPersonalRows(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const rows = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (
+      i === 0 &&
+      /^(type|loai)[,|\t;]/i.test(line) &&
+      /(identifier|name|ten|email|uid|account)/i.test(line)
+    ) {
+      continue
+    }
+
+    const parts = line.split(/[,|\t;]/).map((s) => s.trim())
+    let type = ''
+    let identifier = ''
+    let secretRef = ''
+
+    if (parts.length >= 3) {
+      const maybeType = parts[0].toLowerCase()
+      if (maybeType === 'gmail' || maybeType === 'fb' || maybeType === 'alias') {
+        type = maybeType === 'alias' ? '' : maybeType
+        identifier = parts[1]
+        secretRef = parts[2] || ''
+      } else {
+        identifier = parts[0]
+        secretRef = parts[1] || ''
+      }
+    } else if (parts.length === 2) {
+      const maybeType = parts[0].toLowerCase()
+      if (maybeType === 'gmail' || maybeType === 'fb') {
+        type = maybeType
+        identifier = parts[1]
+      } else {
+        identifier = parts[0]
+        secretRef = parts[1] || ''
+      }
+    } else {
+      identifier = parts[0]
+    }
+
+    if (!identifier) continue
+    rows.push({ type, identifier, secretRef })
+  }
+  return rows
+}
+
+function copyText(text, label = 'Đã sao chép') {
+  if (!text) return
+  navigator.clipboard?.writeText(text)
+  toast(label, 'ok')
+}
+
 export function createPersonalSection({ onStateChange }) {
   let showForm = false
   let expanded = false
+  let listCollapsed = false
+  let page = 1
   let lastHasReady = null
   let submitting = false
   const busy = new Set()
@@ -30,9 +102,74 @@ export function createPersonalSection({ onStateChange }) {
       showForm = !showForm
       if (showForm) expanded = true
       renderForm()
-      onStateChange(null) // cập nhật lại bodyWrap.hidden để bung khung ngay
+      onStateChange(null)
     },
   }, '+ Thêm cá nhân')
+
+  function openImportCsvDialog() {
+    expanded = true
+    const textarea = h('textarea', {
+      class: 'input',
+      rows: '7',
+      placeholder: 'Mỗi dòng 1 acc: ten_acc, mat_khau\nhoặc: gmail, name@gmail.com, pass123',
+      style: 'width:100%;font-family:monospace;font-size:12.5px;',
+    })
+
+    const fileInput = h('input', {
+      type: 'file',
+      accept: '.csv,.txt,text/csv,text/plain',
+      onchange: async (e) => {
+        const file = e.target.files?.[0]
+        if (!file) return
+        textarea.value = await file.text()
+      },
+    })
+
+    const runImportBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: async () => {
+        const rows = parseCsvPersonalRows(textarea.value)
+        if (!rows.length) {
+          return toast('Không có dòng hợp lệ để import CSV.', 'err')
+        }
+        runImportBtn.disabled = true
+        let latestState = null
+        let added = 0
+        try {
+          for (const row of rows) {
+            latestState = await addPersonalAccount(row)
+            added += 1
+          }
+          dlg.close()
+          toast(`Đã import ${added} tài khoản cá nhân.`, 'ok')
+          if (latestState) onStateChange(latestState)
+          else onStateChange(null)
+        } catch (err) {
+          toast(err.message, 'err')
+          runImportBtn.disabled = false
+        }
+      },
+    }, 'Nhập CSV')
+
+    const dlg = openDialog(
+      'Import CSV tài khoản cá nhân',
+      h('div', { style: 'display:flex;flex-direction:column;gap:10px;' },
+        fileInput,
+        textarea,
+        h('span', { class: 'muted', style: 'font-size:12px;' }, 'Hỗ trợ phân tách bằng dấu phẩy (,), chấm phẩy (;), tab hoặc (|).')),
+      [runImportBtn],
+    )
+  }
+
+  const importCsvBtn = h('button', {
+    class: 'btn btn-ghost btn-xs',
+    type: 'button',
+    onclick: (e) => {
+      e.stopPropagation()
+      openImportCsvDialog()
+    },
+  }, 'Import CSV')
 
   const headerEl = h('div', {
     class: 'box-head',
@@ -42,16 +179,20 @@ export function createPersonalSection({ onStateChange }) {
     },
   },
     h('div', { class: 'box-head-left' }, arrowEl, titleEl, statusEl),
-    toggleBtn,
+    h('div', { class: 'col-actions', style: 'display:flex;align-items:center;gap:6px;' }, toggleBtn, importCsvBtn),
   )
 
   const formWrap = h('div', { class: 'personal-form-wrap' })
-  const listWrap = h('div', { class: 'cards personal-cards' })
-  const bodyWrap = h('div', { class: 'box-body' }, formWrap, listWrap)
+  const activeWrap = h('div', {
+    class: 'cards personal-cards personal-active-vertical',
+    style: 'display:flex;flex-direction:column;gap:8px;',
+  })
+  const restWrap = h('div', { class: 'personal-rest-wrap', style: 'margin-top:12px;' })
+  const bodyWrap = h('div', { class: 'box-body' }, formWrap, activeWrap, restWrap)
   const root = h('section', { class: 'work-box work-box-personal' }, headerEl, bodyWrap)
 
   function renderForm() {
-    toggleBtn.textContent = showForm ? 'Đóng' : '+ Thêm cá nhân'
+    toggleBtn.textContent = showForm ? 'Đóng' : '+ Thêm acc'
     if (!showForm) {
       formWrap.replaceChildren()
       return
@@ -65,11 +206,11 @@ export function createPersonalSection({ onStateChange }) {
     const idInput = h('input', {
       class: 'input',
       required: true,
-      placeholder: 'Tên gợi nhớ / Email / UID (bắt buộc)...',
+      placeholder: 'Tên tài khoản (bắt buộc)',
     })
     const passInput = h('input', {
       class: 'input',
-      placeholder: 'Mật khẩu / Ghi chú (tùy chọn)...',
+      placeholder: 'Password',
     })
 
     const submitBtn = h('button', {
@@ -93,7 +234,7 @@ export function createPersonalSection({ onStateChange }) {
           })
           showForm = false
           renderForm()
-          toast('Đã thêm nội dung cá nhân', 'ok')
+          toast('Đã thêm acc cá nhân', 'ok')
           onStateChange(nextState)
         } catch (err) {
           toast(err.message, 'err')
@@ -110,6 +251,60 @@ export function createPersonalSection({ onStateChange }) {
     )
 
     formWrap.replaceChildren(form)
+  }
+
+  function openEditDialog(it) {
+    const currentName = getDisplayName(it)
+    const currentPass = getDisplayPass(it)
+    const nameInput = h('input', {
+      class: 'input',
+      value: currentName,
+      required: true,
+      placeholder: 'Tên tài khoản...',
+    })
+    const passInput = h('input', {
+      class: 'input',
+      value: currentPass,
+      placeholder: 'Mật khẩu...',
+    })
+
+    const saveBtn = h('button', {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: async () => {
+        const nextName = nameInput.value.trim()
+        if (!nextName) return toast('Tên tài khoản không được để trống.', 'err')
+        saveBtn.disabled = true
+        busy.add(it.id)
+        onStateChange(null)
+        try {
+          // Xóa bản ghi cũ và thêm lại với tên/pass mới nếu chưa có RPC sửa riêng
+          await deletePersonalAccount(it.id)
+          const nextState = await addPersonalAccount({
+            type: it.mode === 'alias' ? '' : (it.type || ''),
+            identifier: nextName,
+            secretRef: passInput.value.trim(),
+          })
+          dlg.close()
+          toast('Đã cập nhật', 'ok')
+          onStateChange(nextState)
+        } catch (err) {
+          toast(err.message, 'err')
+          saveBtn.disabled = false
+        } finally {
+          busy.delete(it.id)
+          onStateChange(null)
+        }
+      },
+    }, 'Lưu')
+
+    const dlg = openDialog(
+      'Sửa tài khoản cá nhân',
+      h('div', { style: 'display:flex;flex-direction:column;gap:10px;' },
+        h('div', {}, h('div', { style: 'font-size:12.5px;font-weight:600;margin-bottom:4px;' }, 'Tên tài khoản'), nameInput),
+        h('div', {}, h('div', { style: 'font-size:12.5px;font-weight:600;margin-bottom:4px;' }, 'Mật khẩu'), passInput)),
+      [saveBtn],
+    )
   }
 
   async function handleDone(id) {
@@ -131,7 +326,7 @@ export function createPersonalSection({ onStateChange }) {
     onStateChange(null)
     try {
       const nextState = await deletePersonalAccount(id)
-      toast('Đã xóa mục cá nhân', 'ok')
+      toast('Đã xóa', 'ok')
       onStateChange(nextState)
     } catch (err) {
       toast(err.message, 'err')
@@ -139,6 +334,166 @@ export function createPersonalSection({ onStateChange }) {
       busy.delete(id)
       onStateChange(null)
     }
+  }
+
+  function buildActiveItem(it) {
+    const name = getDisplayName(it)
+    const pass = getDisplayPass(it)
+    const isBusy = busy.has(it.id)
+
+    // Dùng chung kiểu card với khung chung nhưng chỉ gồm Tên [Copy], Pass [Copy], [Done]
+    const baseCard = accountCard(
+      {
+        id: it.id,
+        type: it.mode === 'alias' ? 'alias' : it.type,
+        identifier: '',
+        secret_ref: '',
+      },
+      {
+        busy: isBusy,
+        onDone: () => handleDone(it.id),
+      },
+    )
+
+    const nameRow = h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' },
+      h('strong', {}, name || '—'),
+      name
+        ? h('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-xs',
+            onclick: () => copyText(name, 'Đã sao chép tên'),
+          }, 'Copy')
+        : null,
+    )
+
+    const passRow = pass
+      ? h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;' },
+          h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Pass: ${pass}`),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-xs',
+            onclick: () => copyText(pass, 'Đã sao chép pass'),
+          }, 'Copy'),
+        )
+      : null
+
+    const infoSlot = baseCard.querySelector('.acc-id, .card-title, h4, strong') || baseCard.firstElementChild
+    if (infoSlot) {
+      infoSlot.replaceWith(h('div', {}, nameRow, passRow))
+    } else {
+      baseCard.prepend(h('div', {}, nameRow, passRow))
+    }
+
+    // Loại bỏ nút báo lỗi/xóa/2FA dư nếu accountCard có render thêm
+    baseCard.querySelectorAll('[data-error-btn], [data-delete-btn], .totp-box, .acc-2fa').forEach((n) => n.remove())
+
+    return baseCard
+  }
+
+  function renderRestSection(restItems) {
+    if (!restItems.length) {
+      restWrap.replaceChildren()
+      return
+    }
+
+    const totalPages = Math.max(1, Math.ceil(restItems.length / PAGE_SIZE))
+    if (page > totalPages) page = totalPages
+
+    const arrowIcon = listCollapsed ? '▸' : '▾'
+    const collapseHeader = h('button', {
+      type: 'button',
+      class: 'btn btn-ghost btn-xs',
+      style: 'display:flex;align-items:center;gap:6px;font-weight:700;padding:4px 8px;',
+      onclick: () => {
+        listCollapsed = !listCollapsed
+        onStateChange(null)
+      },
+    },
+      h('span', { style: 'font-size:12px;' }, arrowIcon),
+      h('span', {}, `Danh sách còn lại (${restItems.length})`),
+    )
+
+    if (listCollapsed) {
+      restWrap.replaceChildren(collapseHeader)
+      return
+    }
+
+    const startIdx = (page - 1) * PAGE_SIZE
+    const pageSlice = restItems.slice(startIdx, startIdx + PAGE_SIZE)
+
+    const rowsEl = pageSlice.map((it) => {
+      const name = getDisplayName(it)
+      const isBusy = busy.has(it.id)
+      const statusText = it.isReadyNow ? 'Sẵn sàng' : `Cooldown ${formatCountdown(it.remainMs)}`
+
+      return h('div', {
+        style:
+          'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;font-size:12.5px;',
+      },
+        h('div', { style: 'display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap;' },
+          h('strong', { style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, name || '—'),
+          name
+            ? h('button', {
+                type: 'button',
+                class: 'btn btn-ghost btn-xs',
+                style: 'padding:1px 6px;font-size:11px;',
+                onclick: () => copyText(name, 'Đã sao chép tên'),
+              }, 'Copy')
+            : null,
+          h('span', {
+            style: `font-size:12px;font-weight:600;color:${it.isReadyNow ? '#15803d' : '#b45309'};`,
+          }, statusText),
+        ),
+        h('div', { style: 'display:flex;align-items:center;gap:4px;flex-shrink:0;' },
+          h('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-xs',
+            disabled: isBusy,
+            onclick: () => openEditDialog(it),
+          }, 'Sửa'),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-ghost btn-xs',
+            disabled: isBusy,
+            onclick: () => handleDelete(it.id),
+          }, 'Xóa'),
+        ),
+      )
+    })
+
+    const pagerEl = totalPages > 1
+      ? h('div', {
+          style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;',
+        },
+          h('span', { class: 'muted' }, `Trang ${page} / ${totalPages}`),
+          h('div', { style: 'display:flex;align-items:center;gap:6px;' },
+            h('button', {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              disabled: page <= 1,
+              onclick: () => {
+                page -= 1
+                onStateChange(null)
+              },
+            }, '« Trước'),
+            h('button', {
+              type: 'button',
+              class: 'btn btn-ghost btn-xs',
+              disabled: page >= totalPages,
+              onclick: () => {
+                page += 1
+                onStateChange(null)
+              },
+            }, 'Sau »'),
+          ),
+        )
+      : null
+
+    restWrap.replaceChildren(
+      collapseHeader,
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:8px;' }, ...rowsEl),
+      pagerEl,
+    )
   }
 
   function render(state) {
@@ -164,47 +519,38 @@ export function createPersonalSection({ onStateChange }) {
     if (allItems.length === 0) {
       statusEl.textContent = '(Chưa có)'
     } else if (hasReady) {
-      statusEl.textContent = `(${readyItems.length}/${allItems.length} sẵn sàng)`
+      statusEl.textContent = `(${Math.min(ACTIVE_LIMIT, readyItems.length)}/${readyItems.length} đang giao)`
     } else {
       const minRemain = Math.min(...coolingItems.map((it) => it.remainMs))
       statusEl.textContent = `(Đang chờ ${coolingItems.length} — ${formatCountdown(minRemain)})`
     }
 
     if (!isOpen) {
-      listWrap.replaceChildren()
+      activeWrap.replaceChildren()
+      restWrap.replaceChildren()
       return hasReady
     }
 
     if (allItems.length === 0) {
+      restWrap.replaceChildren()
       if (showForm) {
-        listWrap.replaceChildren()
+        activeWrap.replaceChildren()
       } else {
-        listWrap.replaceChildren(
-          h('p', { class: 'muted small-note' }, 'Chưa có tài khoản cá nhân. Bấm "+ Thêm cá nhân" để thêm.'),
+        activeWrap.replaceChildren(
+          h('p', { class: 'muted small-note' }, 'Chưa có tài khoản. Bấm "+ Thêm acc" hoặc "Import CSV" để thêm.'),
         )
       }
       return hasReady
     }
 
-    const sorted = [...readyItems, ...coolingItems]
-    const cards = sorted.map((it) =>
-      accountCard(
-        {
-          id: it.id,
-          type: it.mode === 'alias' ? 'alias' : it.type,
-          identifier: it.mode === 'alias' ? it.label : it.identifier,
-          secret_ref: it.mode === 'alias' ? '' : it.secret_ref,
-        },
-        {
-          busy: busy.has(it.id),
-          onDone: handleDone,
-          onDelete: handleDelete,
-          cooldownText: it.isReadyNow ? null : formatCountdown(it.remainMs),
-        },
-      ),
-    )
+    // Chỉ giao tối đa 2 acc available xếp dọc; phần còn lại đưa xuống danh sách 5 hàng/trang
+    const activeSlice = readyItems.slice(0, ACTIVE_LIMIT)
+    const overflowReady = readyItems.slice(ACTIVE_LIMIT)
+    const restItems = [...overflowReady, ...coolingItems]
 
-    listWrap.replaceChildren(...cards)
+    activeWrap.replaceChildren(...activeSlice.map(buildActiveItem))
+    renderRestSection(restItems)
+
     return hasReady
   }
 

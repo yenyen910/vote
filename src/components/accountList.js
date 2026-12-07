@@ -8,6 +8,7 @@ import { onAccountsChanged } from '../services/realtime.js'
 import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
+import { mountDirectedWorkBox, evaluateDirectedState } from './directedWorkBox.js'
 import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
 
@@ -68,12 +69,53 @@ export function mountAccountList(el) {
   let prevHasReadyPersonal = null
   let idleRemainingSec = 0
   let lastSessionCheckAt = 0
+  let directedState = evaluateDirectedState([])
   const busy = new Set()
 
   const personal = createPersonalSection({
     onStateChange: (nextState) => {
       if (nextState) state = nextState
       render()
+    },
+  })
+
+  let directedCtrl = null
+
+  function arrangeBoxes() {
+    const directedEl = directedCtrl?.element
+    const baseOrder = prevHasReadyPersonal
+      ? [personal.root, sharedBox]
+      : [sharedBox, personal.root]
+
+    if (!directedEl || !directedState?.visible) {
+      layout.replaceChildren(...baseOrder)
+      return
+    }
+
+    if (directedState.hasAvailable) {
+      // Có acc chỉ định khả dụng -> đẩy lên trên cùng
+      layout.replaceChildren(directedEl, ...baseOrder)
+    } else if (directedState.shouldCollapseBelowTotal) {
+      // Toàn bộ acc chỉ định cooldown > 5m -> thu gọn và nằm dưới khung Tổng (nếu có [data-total-box])
+      const totalBox = layout.querySelector('[data-total-box]') || el.querySelector('[data-total-box]')
+      layout.replaceChildren(...baseOrder)
+      if (totalBox && totalBox.parentElement === layout) {
+        totalBox.insertAdjacentElement('afterend', directedEl)
+      } else {
+        layout.append(directedEl)
+      }
+    } else {
+      layout.replaceChildren(...baseOrder)
+    }
+  }
+
+  directedCtrl = mountDirectedWorkBox(layout, {
+    onStateChange: (nextDirState) => {
+      directedState = nextDirState
+      arrangeBoxes()
+    },
+    onDoneAccount: async () => {
+      await load({ force: true })
     },
   })
 
@@ -124,10 +166,8 @@ export function mountAccountList(el) {
       sharedList.replaceChildren(error
         ? h('div', { class: 'notice notice-err' }, error, h('button', { class: 'btn btn-ghost btn-sm', onclick: load }, 'Thử lại'))
         : h('p', { class: 'muted' }, 'Đang tải…'))
-      if (prevHasReadyPersonal !== false) {
-        layout.replaceChildren(sharedBox, personal.root)
-        prevHasReadyPersonal = false
-      }
+      prevHasReadyPersonal = false
+      arrangeBoxes()
       return
     }
 
@@ -137,14 +177,8 @@ export function mountAccountList(el) {
       load()
     }
 
-    if (prevHasReadyPersonal !== hasReadyPersonal) {
-      if (hasReadyPersonal) {
-        layout.replaceChildren(personal.root, sharedBox)
-      } else {
-        layout.replaceChildren(sharedBox, personal.root)
-      }
-      prevHasReadyPersonal = hasReadyPersonal
-    }
+    prevHasReadyPersonal = hasReadyPersonal
+    arrangeBoxes()
 
     if (!isActive) {
       count.textContent = '(Tạm dừng)'
@@ -190,7 +224,6 @@ export function mountAccountList(el) {
 
   async function load({ force = false, checkSession = false } = {}) {
     if (loading) return
-    // Khi chưa bấm Bắt đầu (đã khởi tạo xong) và không ép buộc -> không bắn request thừa
     if (initialized && !hasClickedStart && !force) return
 
     loading = true
@@ -244,7 +277,7 @@ export function mountAccountList(el) {
     }
   }
 
-  async function handleStop(reason = 'manual') {
+  async function handleStop(reason = 'manual', { silent = false } = {}) {
     if (toggling) return
     toggling = true
     render()
@@ -253,10 +286,12 @@ export function mountAccountList(el) {
       idleRemainingSec = 0
       await rpc('stop_vote_session', { p_code: getCode(), p_reason: reason }).catch(() => null)
       state = await stopSession()
-      if (reason === 'timeout') {
-        toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
-      } else {
-        toast('Đã dừng và trả tài khoản về kho chung', 'ok')
+      if (!silent) {
+        if (reason === 'timeout') {
+          toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
+        } else {
+          toast('Đã dừng và trả tài khoản về kho chung', 'ok')
+        }
       }
     } catch (e) {
       toast(e.message, 'err')
@@ -274,6 +309,15 @@ export function mountAccountList(el) {
       idleRemainingSec = IDLE_TIMEOUT_SEC
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
+
+      // Sau khi Done 1 acc ở khung chung: kiểm tra khung Chỉ Định
+      const latestDir = await directedCtrl?.refresh(true)
+      const nextDirState = evaluateDirectedState(latestDir || [])
+      directedState = nextDirState
+      if (nextDirState.hasAvailable && hasClickedStart) {
+        await handleStop('manual', { silent: true })
+        toast('Có acc chỉ định khả dụng — đã tự dừng khung chung và ưu tiên khung Chỉ Định.', 'ok')
+      }
     } catch (e) {
       toast(e.message, 'err')
     } finally {
@@ -402,6 +446,7 @@ export function mountAccountList(el) {
   document.addEventListener('visibilitychange', handleVisibility)
 
   const stops = [
+    () => directedCtrl?.destroy(),
     () => clearInterval(ticker),
     () => document.removeEventListener('visibilitychange', handleVisibility),
     poll(el, () => {

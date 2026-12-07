@@ -81,6 +81,46 @@ export async function importAccounts(rows) {
   return out
 }
 
+// ----- Kho Acc Chỉ Định (isassigned = true) -----
+export const listDirectedAccounts = (dateStr, opts = {}) => {
+  const {
+    limit = 100,
+    offset = 0,
+    q = '',
+    type = '',
+    state = '',
+  } = opts
+
+  return rpcAuthed('admin_list_directed_accounts', {
+    ...(dateStr ? { p_date: dateStr } : {}),
+    p_limit: limit,
+    p_offset: offset,
+    p_q: q || null,
+    p_type: type || null,
+    p_state: state || null,
+  })
+}
+
+export const listAssignableMembers = (q = '') =>
+  rpcAuthed('admin_list_assignable_members', {
+    p_q: q || null,
+  })
+
+export const assignDirectedAccounts = (accountIds, memberId) =>
+  rpcAuthed('admin_assign_directed_accounts', {
+    p_account_ids: accountIds,
+    p_member_id: memberId,
+  })
+
+export async function createDirectedAccounts(rows) {
+  let inserted = 0
+  for (const part of chunks(rows)) {
+    const res = await rpcAuthed('admin_create_directed_accounts', { p_rows: part })
+    inserted += Number(res?.inserted) || 0
+  }
+  return { inserted }
+}
+
 // ----- Cài đặt (Cache TTL 60s + chống gọi trùng) -----
 const SETTINGS_TTL_MS = 60_000
 let _settingsCache = null

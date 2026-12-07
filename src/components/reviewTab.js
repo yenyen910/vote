@@ -4,6 +4,10 @@ import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 import { normalizeSecretInput, generateTOTP } from '../utils/totp.js'
 
+const PAGE_SIZE = 30
+const VN_OFFSET_MS = 7 * 3600_000
+const DAY_MS = 86_400_000
+
 const STATUS_LABELS = {
   pending: 'Chưa check',
   verified: 'Đã check',
@@ -11,8 +15,7 @@ const STATUS_LABELS = {
 }
 
 function getVnDateString(offsetDays = 0) {
-  const vnNow = new Date(Date.now() + 7 * 3600_000 + offsetDays * 86_400_000)
-  return vnNow.toISOString().slice(0, 10)
+  return new Date(Date.now() + VN_OFFSET_MS + offsetDays * DAY_MS).toISOString().slice(0, 10)
 }
 
 function formatViShortDate(isoDate) {
@@ -21,20 +24,55 @@ function formatViShortDate(isoDate) {
   return d && m ? `${d}/${m}` : isoDate
 }
 
+function sortReviewRows(list, sortBy) {
+  const arr = [...(list || [])]
+  const getTime = (item) => {
+    const t = item?.completed_at ? new Date(item.completed_at).getTime() : 0
+    return Number.isNaN(t) ? 0 : t
+  }
+
+  if (sortBy === 'oldest') {
+    return arr.sort((a, b) => getTime(a) - getTime(b))
+  }
+
+  if (sortBy === 'member') {
+    return arr.sort((a, b) => {
+      const nameA = String(a.voter_name || '').trim()
+      const nameB = String(b.voter_name || '').trim()
+      const keyA = String(a.voter_id || nameA)
+      const keyB = String(b.voter_id || nameB)
+
+      if (keyA !== keyB) {
+        const byName = nameA.localeCompare(nameB, 'vi', { sensitivity: 'base' })
+        if (byName !== 0) return byName
+        return keyA.localeCompare(keyB)
+      }
+      return getTime(b) - getTime(a)
+    })
+  }
+
+  return arr.sort((a, b) => getTime(b) - getTime(a))
+}
+
 export function renderReviewTab(container, user) {
   let alive = true
   let filterStatus = 'pending'
-  let sortBy = 'newest' // 'newest' | 'oldest' | 'member'
+  let sortBy = 'newest'
   let selectedDate = getVnDateString(0)
-  let rows = []
+  let page = 1
+  let rawRows = []
+  let sortedCache = []
+  let sortDirty = true
   let seq = 0
-  let rt
+  let rtTimer = null
+  let activeModalClose = null
 
   const todayStr = getVnDateString(0)
   const yesterdayStr = getVnDateString(-1)
 
   const statusLine = h('p', { class: 'notice', role: 'status' }, 'Đang tải danh sách vote cần rà soát…')
   const listWrap = h('div')
+  const pagerWrap = h('div')
 
   const dateInput = h('input', {
     type: 'date',
@@ -45,6 +83,7 @@ export function renderReviewTab(container, user) {
     onchange: (e) => {
       if (!e.target.value) return
       selectedDate = e.target.value
+      page = 1
       syncDateButtons()
       load()
     },
@@ -58,6 +97,7 @@ export function renderReviewTab(container, user) {
       onclick: () => {
         selectedDate = getVnDateString(0)
         dateInput.value = selectedDate
+        page = 1
         syncDateButtons()
         load()
       },
@@ -73,6 +113,7 @@ export function renderReviewTab(container, user) {
       onclick: () => {
         selectedDate = getVnDateString(-1)
         dateInput.value = selectedDate
+        page = 1
         syncDateButtons()
         load()
       },
@@ -86,12 +127,9 @@ export function renderReviewTab(container, user) {
     todayBtn.textContent = `Hôm nay (${formatViShortDate(curToday)})`
     yesterdayBtn.textContent = `Hôm qua (${formatViShortDate(curYesterday)})`
 
-    const activeStyle =
-      'background:#0f172a;color:#fff;border-color:#0f172a;font-weight:700;'
-    const normalStyle = ''
-
-    todayBtn.style.cssText = selectedDate === curToday ? activeStyle : normalStyle
-    yesterdayBtn.style.cssText = selectedDate === curYesterday ? activeStyle : normalStyle
+    const activeStyle = 'background:#0f172a;color:#fff;border-color:#0f172a;font-weight:700;'
+    todayBtn.style.cssText = selectedDate === curToday ? activeStyle : ''
+    yesterdayBtn.style.cssText = selectedDate === curYesterday ? activeStyle : ''
   }
   syncDateButtons()
 
@@ -103,6 +141,7 @@ export function renderReviewTab(container, user) {
       'aria-label': 'Lọc trạng thái kiểm tra',
       onchange: (e) => {
         filterStatus = e.target.value
+        page = 1
         load()
       },
     },
@@ -119,6 +158,8 @@ export function renderReviewTab(container, user) {
       'aria-label': 'Sắp xếp danh sách rà soát',
       onchange: (e) => {
         sortBy = e.target.value
+        sortDirty = true
+        page = 1
         renderTable()
       },
     },
@@ -127,7 +168,18 @@ export function renderReviewTab(container, user) {
     h('option', { value: 'member' }, 'Sắp xếp theo member')
   )
 
-  const refreshBtn = h('button', { type: 'button', class: 'btn', onclick: () => load() }, 'Làm mới')
+  const refreshBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn',
+      onclick: () => {
+        page = 1
+        load()
+      },
+    },
+    'Làm mới'
+  )
 
   const wrap = h(
     'div',
@@ -157,39 +209,16 @@ export function renderReviewTab(container, user) {
       )
     ),
     statusLine,
-    listWrap
+    listWrap,
+    pagerWrap
   )
   container.append(wrap)
 
-  function getSortedRows(list) {
-    const arr = [...(list || [])]
-    const getTime = (item) => {
-      const t = item?.completed_at ? new Date(item.completed_at).getTime() : 0
-      return Number.isNaN(t) ? 0 : t
-    }
-
-    if (sortBy === 'oldest') {
-      return arr.sort((a, b) => getTime(a) - getTime(b))
-    }
-
-    if (sortBy === 'member') {
-      return arr.sort((a, b) => {
-        const nameA = String(a.voter_name || '').trim()
-        const nameB = String(b.voter_name || '').trim()
-        const keyA = String(a.voter_id || nameA)
-        const keyB = String(b.voter_id || nameB)
-
-        if (keyA !== keyB) {
-          const byName = nameA.localeCompare(nameB, 'vi', { sensitivity: 'base' })
-          if (byName !== 0) return byName
-          return keyA.localeCompare(keyB)
-        }
-
-        return getTime(b) - getTime(a)
-      })
-    }
-
-    return arr.sort((a, b) => getTime(b) - getTime(a))
+  function getSortedRows() {
+    if (!sortDirty) return sortedCache
+    sortedCache = sortReviewRows(rawRows, sortBy)
+    sortDirty = false
+    return sortedCache
   }
 
   function copyText(text, label = 'Đã sao chép') {
@@ -236,6 +265,8 @@ export function renderReviewTab(container, user) {
   }
 
   function openCheckModal(item) {
+    if (activeModalClose) activeModalClose(null)
+
     return new Promise((resolve) => {
       const doneTime = item.completed_at ? new Date(item.completed_at).toLocaleString('vi-VN') : '—'
       const accType = item.account_type ? item.account_type.toUpperCase() : 'ACC'
@@ -243,7 +274,6 @@ export function renderReviewTab(container, user) {
       const secretOrPass = item.secret_ref || item.password || item.secret || ''
       const extraInfo = item.two_fa || item.totp || item.note || item.account_note || ''
 
-      // Xác định radio mặc định: 'verified' | 'sot' | 'mat'
       let selectedChoice = 'verified'
       if (item.check_status === 'missing') {
         const noteLower = String(item.check_note || '').trim().toLowerCase()
@@ -256,21 +286,7 @@ export function renderReviewTab(container, user) {
         { id: 'mat', label: 'Mất vote' },
       ]
 
-      const choiceCards = []
-
-      const syncChoiceUi = () => {
-        choiceCards.forEach(({ id, card, radio }) => {
-          const active = selectedChoice === id
-          radio.checked = active
-          const isError = id === 'sot' || id === 'mat'
-          card.style.borderColor = active ? (isError ? '#dc2626' : '#16a34a') : '#cbd5e1'
-          card.style.background = active ? (isError ? '#fef2f2' : '#f0fdf4') : '#ffffff'
-          card.style.color = active ? (isError ? '#991b1b' : '#14532d') : '#334155'
-          card.style.fontWeight = active ? '700' : '600'
-        })
-      }
-
-      for (const c of choices) {
+      const choiceCards = choices.map((c) => {
         const radio = h('input', {
           type: 'radio',
           name: `review_choice_${item.assignment_id}`,
@@ -295,38 +311,36 @@ export function renderReviewTab(container, user) {
           radio,
           h('span', {}, c.label)
         )
-        choiceCards.push({ id: c.id, card, radio })
+        return { id: c.id, card, radio }
+      })
+
+      const syncChoiceUi = () => {
+        choiceCards.forEach(({ id, card, radio }) => {
+          const active = selectedChoice === id
+          radio.checked = active
+          const isError = id === 'sot' || id === 'mat'
+          card.style.borderColor = active ? (isError ? '#dc2626' : '#16a34a') : '#cbd5e1'
+          card.style.background = active ? (isError ? '#fef2f2' : '#f0fdf4') : '#ffffff'
+          card.style.color = active ? (isError ? '#991b1b' : '#14532d') : '#334155'
+          card.style.fontWeight = active ? '700' : '600'
+        })
       }
       syncChoiceUi()
 
-      const allTextParts = [
+      const allText = [
         `Loại: ${accType}`,
         identifier ? `Tài khoản: ${identifier}` : '',
         secretOrPass ? `Mật khẩu / 2FA: ${secretOrPass}` : '',
         extraInfo ? `Thông tin thêm: ${extraInfo}` : '',
         item.voter_name ? `Người vote: ${item.voter_name}` : '',
-      ].filter(Boolean)
+      ]
+        .filter(Boolean)
+        .join('\n')
 
-      const copyAllBtn = h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn',
-          style: 'padding:5px 11px;font-size:12px;',
-          onclick: () => copyText(allTextParts.join('\n'), 'Đã copy toàn bộ thông tin tài khoản'),
-        },
-        'Copy tất cả'
-      )
-
-      // --- Khối 2FA TOTP ---
-      const rawSecret =
-        item.totp_secret ||
-        (extraInfo && !secretOrPass ? extraInfo : '') ||
-        ''
+      const rawSecret = item.totp_secret || (extraInfo && !secretOrPass ? extraInfo : '') || ''
       const initialSecret = normalizeSecretInput(rawSecret)
-      const hasSavedSecret = Boolean(initialSecret)
-      let expanded2FA = hasSavedSecret
-      let isEditingSecret = !hasSavedSecret
+      let expanded2FA = Boolean(initialSecret)
+      let isEditingSecret = !initialSecret
 
       const secretInput = h('input', {
         class: 'input',
@@ -349,91 +363,8 @@ export function renderReviewTab(container, user) {
 
       const otpSecEl = h(
         'span',
-        {
-          style: 'font-size:12px;font-variant-numeric:tabular-nums;color:#64748b;',
-        },
+        { style: 'font-size:12px;font-variant-numeric:tabular-nums;color:#64748b;' },
         ''
-      )
-
-      const refreshOtpBtn = h(
-        'button',
-        {
-          class: 'btn',
-          type: 'button',
-          title: 'Làm mới mã 2FA ngay',
-          style: 'padding:3px 7px;font-size:12px;line-height:1.2;',
-          onclick: async () => {
-            await refreshOtp()
-            if (/^\d{6,}$/.test(otpCodeEl.textContent)) {
-              toast('Đã làm mới mã 2FA', 'ok')
-            }
-          },
-        },
-        '↻'
-      )
-
-      const copyOtpBtn = h(
-        'button',
-        {
-          class: 'btn',
-          type: 'button',
-          style: 'padding:4px 9px;font-size:11.5px;',
-          onclick: () => {
-            const code = otpCodeEl.textContent
-            if (!/^\d{6,}$/.test(code)) {
-              toast('Chưa có mã 2FA hợp lệ', 'err')
-              return
-            }
-            copyText(code, `Đã copy mã ${code}`)
-            copyOtpBtn.textContent = 'Đã chép'
-            setTimeout(() => {
-              if (copyOtpBtn.isConnected) copyOtpBtn.textContent = 'Copy'
-            }, 1500)
-          },
-        },
-        'Copy'
-      )
-
-      const clearOtpBtn = h(
-        'button',
-        {
-          class: 'btn',
-          type: 'button',
-          style: 'padding:4px 9px;font-size:11.5px;',
-          onclick: () => {
-            secretInput.value = ''
-            otpCodeEl.textContent = '------'
-            otpSecEl.textContent = ''
-            secretInput.focus()
-          },
-        },
-        'Xóa'
-      )
-
-      const editKeyBtn = h(
-        'button',
-        {
-          class: 'btn',
-          type: 'button',
-          title: 'Sửa Secret Key 2FA',
-          style: 'padding:4px 9px;font-size:11.5px;',
-          onclick: () => {
-            isEditingSecret = !isEditingSecret
-            inputRow.style.display = isEditingSecret ? 'flex' : 'none'
-            editKeyBtn.textContent = isEditingSecret ? 'Ẩn key' : 'Sửa key'
-            if (isEditingSecret) secretInput.focus()
-          },
-        },
-        isEditingSecret ? 'Ẩn key' : 'Sửa key'
-      )
-
-      const inputRow = h(
-        'div',
-        {
-          style: `display:${isEditingSecret ? 'flex' : 'none'};align-items:center;gap:6px;`,
-        },
-        secretInput,
-        clearOtpBtn
       )
 
       async function refreshOtp() {
@@ -463,18 +394,65 @@ export function renderReviewTab(container, user) {
 
       secretInput.addEventListener('input', refreshOtp)
 
-      let otpTimer = null
-      function stopOtpTimer() {
-        if (otpTimer) {
-          clearInterval(otpTimer)
-          otpTimer = null
-        }
-      }
-      function startOtpTimer() {
-        stopOtpTimer()
-        refreshOtp()
-        otpTimer = setInterval(refreshOtp, 1000)
-      }
+      const inputRow = h(
+        'div',
+        { style: `display:${isEditingSecret ? 'flex' : 'none'};align-items:center;gap:6px;` },
+        secretInput,
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            style: 'padding:4px 9px;font-size:11.5px;',
+            onclick: () => {
+              secretInput.value = ''
+              otpCodeEl.textContent = '------'
+              otpSecEl.textContent = ''
+              secretInput.focus()
+            },
+          },
+          'Xóa'
+        )
+      )
+
+      const editKeyBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          title: 'Sửa Secret Key 2FA',
+          style: 'padding:4px 9px;font-size:11.5px;',
+          onclick: () => {
+            isEditingSecret = !isEditingSecret
+            inputRow.style.display = isEditingSecret ? 'flex' : 'none'
+            editKeyBtn.textContent = isEditingSecret ? 'Ẩn key' : 'Sửa key'
+            if (isEditingSecret) secretInput.focus()
+          },
+        },
+        isEditingSecret ? 'Ẩn key' : 'Sửa key'
+      )
+
+      const copyOtpBtn = h(
+        'button',
+        {
+          class: 'btn',
+          type: 'button',
+          style: 'padding:4px 9px;font-size:11.5px;',
+          onclick: () => {
+            const code = otpCodeEl.textContent
+            if (!/^\d{6,}$/.test(code)) {
+              toast('Chưa có mã 2FA hợp lệ', 'err')
+              return
+            }
+            copyText(code, `Đã copy mã ${code}`)
+            copyOtpBtn.textContent = 'Đã chép'
+            setTimeout(() => {
+              if (copyOtpBtn.isConnected) copyOtpBtn.textContent = 'Copy'
+            }, 1500)
+          },
+        },
+        'Copy'
+      )
 
       const panel2FA = h(
         'div',
@@ -485,10 +463,44 @@ export function renderReviewTab(container, user) {
         h(
           'div',
           { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' },
-          h('div', { style: 'display:flex;align-items:center;gap:6px;' }, otpCodeEl, otpSecEl, refreshOtpBtn),
+          h(
+            'div',
+            { style: 'display:flex;align-items:center;gap:6px;' },
+            otpCodeEl,
+            otpSecEl,
+            h(
+              'button',
+              {
+                class: 'btn',
+                type: 'button',
+                title: 'Làm mới mã 2FA ngay',
+                style: 'padding:3px 7px;font-size:12px;line-height:1.2;',
+                onclick: async () => {
+                  await refreshOtp()
+                  if (/^\d{6,}$/.test(otpCodeEl.textContent)) toast('Đã làm mới mã 2FA', 'ok')
+                },
+              },
+              '↻'
+            )
+          ),
           h('div', { style: 'display:flex;align-items:center;gap:6px;' }, editKeyBtn, copyOtpBtn)
         )
       )
+
+      let otpTimer = null
+      const stopOtpTimer = () => {
+        if (otpTimer) {
+          clearInterval(otpTimer)
+          otpTimer = null
+        }
+      }
+      const startOtpTimer = () => {
+        stopOtpTimer()
+        refreshOtp()
+        otpTimer = setInterval(() => {
+          if (!document.hidden && expanded2FA) refreshOtp()
+        }, 1000)
+      }
 
       const toggle2FABtn = h(
         'button',
@@ -511,15 +523,15 @@ export function renderReviewTab(container, user) {
         expanded2FA ? '🔐 2FA ▴' : '🔐 2FA ▾'
       )
 
-      if (expanded2FA) {
-        startOtpTimer()
-      }
+      if (expanded2FA) startOtpTimer()
 
       const close = (result) => {
         stopOtpTimer()
         overlay.remove()
+        if (activeModalClose === close) activeModalClose = null
         resolve(result)
       }
+      activeModalClose = close
 
       const overlay = h(
         'div',
@@ -572,7 +584,16 @@ export function renderReviewTab(container, user) {
             'div',
             { style: 'display:flex;justify-content:flex-end;gap:6px;align-items:center;flex-wrap:wrap;' },
             toggle2FABtn,
-            copyAllBtn
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn',
+                style: 'padding:5px 11px;font-size:12px;',
+                onclick: () => copyText(allText, 'Đã copy toàn bộ thông tin tài khoản'),
+              },
+              'Copy tất cả'
+            )
           ),
           panel2FA,
           h(
@@ -588,15 +609,7 @@ export function renderReviewTab(container, user) {
           h(
             'div',
             { style: 'display:flex;justify-content:flex-end;gap:8px;margin-top:4px;' },
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'btn',
-                onclick: () => close(null),
-              },
-              'Đóng'
-            ),
+            h('button', { type: 'button', class: 'btn', onclick: () => close(null) }, 'Đóng'),
             h(
               'button',
               {
@@ -624,7 +637,7 @@ export function renderReviewTab(container, user) {
 
   async function handleOpenCheck(item) {
     const decision = await openCheckModal(item)
-    if (!decision) return
+    if (!decision || !alive) return
 
     try {
       await rpcAuthed('review_vote_assignment', {
@@ -646,16 +659,73 @@ export function renderReviewTab(container, user) {
     }
   }
 
-  function renderTable() {
-    if (!rows.length) {
-      listWrap.replaceChildren(h('p', { class: 'notice' }, 'Không có lượt vote nào trong bộ lọc này.'))
+  function renderPager(totalItems, totalPages) {
+    if (totalItems <= PAGE_SIZE) {
+      pagerWrap.replaceChildren()
       return
     }
 
-    const sortedRows = getSortedRows(rows)
+    pagerWrap.replaceChildren(
+      h(
+        'div',
+        {
+          style:
+            'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;',
+        },
+        h('span', { class: 'muted' }, `Hiển thị tối đa ${PAGE_SIZE} acc / trang • Tổng ${totalItems} acc`),
+        h(
+          'div',
+          { style: 'display:flex;align-items:center;gap:8px;' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-sm',
+              disabled: page <= 1,
+              onclick: () => {
+                if (page <= 1) return
+                page -= 1
+                renderTable()
+              },
+            },
+            '« Trước'
+          ),
+          h('strong', {}, `Trang ${page} / ${totalPages}`),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-sm',
+              disabled: page >= totalPages,
+              onclick: () => {
+                if (page >= totalPages) return
+                page += 1
+                renderTable()
+              },
+            },
+            'Sau »'
+          )
+        )
+      )
+    )
+  }
+
+  function renderTable() {
+    if (!rawRows.length) {
+      listWrap.replaceChildren(h('p', { class: 'notice' }, 'Không có lượt vote nào trong bộ lọc này.'))
+      pagerWrap.replaceChildren()
+      return
+    }
+
+    const sortedRows = getSortedRows()
+    const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE))
+    if (page > totalPages) page = totalPages
+
+    const startIdx = (page - 1) * PAGE_SIZE
+    const pageRows = sortedRows.slice(startIdx, startIdx + PAGE_SIZE)
     const tbody = h('tbody')
 
-    for (const r of sortedRows) {
+    for (const r of pageRows) {
       const doneTime = r.completed_at ? new Date(r.completed_at).toLocaleString('vi-VN') : ''
       const badgeColor =
         r.check_status === 'verified'
@@ -663,17 +733,6 @@ export function renderReviewTab(container, user) {
           : r.check_status === 'missing'
             ? '#b91c1c'
             : '#b45309'
-
-      const checkBtn = h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn btn-primary',
-          style: 'padding:5px 12px;font-size:12.5px;font-weight:700;white-space:nowrap;',
-          onclick: () => handleOpenCheck(r),
-        },
-        'Check'
-      )
 
       tbody.append(
         h(
@@ -703,7 +762,20 @@ export function renderReviewTab(container, user) {
               ? h('div', { style: 'font-size:11px; color:#b91c1c; font-weight:600;' }, r.check_note)
               : ''
           ),
-          h('td', {}, checkBtn)
+          h(
+            'td',
+            {},
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn-primary',
+                style: 'padding:5px 12px;font-size:12.5px;font-weight:700;white-space:nowrap;',
+                onclick: () => handleOpenCheck(r),
+              },
+              'Check'
+            )
+          )
         )
       )
     }
@@ -730,6 +802,8 @@ export function renderReviewTab(container, user) {
         )
       )
     )
+
+    renderPager(sortedRows.length, totalPages)
   }
 
   async function load() {
@@ -741,8 +815,9 @@ export function renderReviewTab(container, user) {
         p_sample_pct: 10,
       })
       if (!alive || my !== seq) return
-      rows = data || []
-      statusLine.textContent = `Ngày ${selectedDate} — Hiển thị ${rows.length} lượt vote (mẫu 5%).`
+      rawRows = Array.isArray(data) ? data : []
+      sortDirty = true
+      statusLine.textContent = `Ngày ${selectedDate} — Tổng ${rawRows.length} lượt vote (${PAGE_SIZE} acc / trang).`
       statusLine.className = 'notice'
       renderTable()
     } catch (err) {
@@ -752,21 +827,23 @@ export function renderReviewTab(container, user) {
     }
   }
 
-  // Gom các thay đổi realtime liên tiếp và rải đều thời điểm tải lại
   const unsubRealtime = onBoardChanged(() => {
-    clearTimeout(rt)
-    rt = setTimeout(() => alive && load(), 1000 + Math.random() * 4000)
+    clearTimeout(rtTimer)
+    rtTimer = setTimeout(() => {
+      if (alive && !document.hidden) load()
+    }, 1000 + Math.random() * 4000)
   }, ['assignments'])
 
   load()
   const timer = setInterval(() => {
-    if (!document.hidden) load()
+    if (alive && !document.hidden) load()
   }, 60_000)
 
   return () => {
     alive = false
+    if (activeModalClose) activeModalClose(null)
     clearInterval(timer)
-    clearTimeout(rt)
+    clearTimeout(rtTimer)
     unsubRealtime()
   }
 }
