@@ -1,9 +1,10 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { onBoardChanged } from '../services/realtime.js'
+import { copyText } from '../utils/clipboard.js'
 import { toast } from './toast.js'
 
-const COOLDOWN_COLLAPSE_THRESHOLD_SEC = 5 * 60 // 5 phút = 300 giây
+const COOLDOWN_COLLAPSE_THRESHOLD_SEC = 5 * 60
 
 function formatSec(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0))
@@ -52,12 +53,6 @@ export function evaluateDirectedState(list = []) {
   }
 }
 
-/**
- * Mount Khung Chỉ Định vào `hostEl` và thông báo cho vùng cha mỗi khi trạng thái đổi
- * để cha tự sắp xếp vị trí (lên trên khi có acc available, hoặc xuống dưới khung Tổng khi cooldown > 5m).
- * @param {HTMLElement} hostEl
- * @param {object} opts - { onStateChange?: (state, items) => void, onDoneAccount?: (acc) => Promise<void> | void }
- */
 export function mountDirectedWorkBox(hostEl, opts = {}) {
   let alive = true
   let collapsed = false
@@ -71,8 +66,6 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
 
   async function handleDone(acc) {
     try {
-      // Nếu dự án có RPC riêng cho done hoặc dùng chung RPC hoàn tất assignment của member:
-      // Điều chỉnh tên RPC dưới đây cho khớp với RPC done hiện tại của bạn nếu cần.
       await rpcAuthed('member_complete_assignment', {
         p_assignment_id: acc.assignment_id ?? null,
         p_account_id: acc.id,
@@ -96,7 +89,6 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       return
     }
 
-    // Tự thu gọn khi toàn bộ acc cooldown > 5 phút; tự mở khi có acc available
     if (state.hasAvailable) {
       collapsed = false
       lastAutoCollapsed = false
@@ -160,15 +152,30 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       const cdSec = Number(acc.cooldown_remaining_sec) || 0
       const isAvail = acc.directed_state === 'available' && cdSec <= 0
 
-      const copyBtn = acc.totp_secret
+      const copyPassBtn = acc.secret_ref
         ? h(
             'button',
             {
               type: 'button',
               class: 'btn btn-ghost btn-sm',
-              onclick: () => {
-                navigator.clipboard?.writeText(acc.totp_secret)
-                toast('Đã copy 2FA', 'ok')
+              onclick: async () => {
+                const ok = await copyText(acc.secret_ref)
+                toast(ok ? 'Đã copy mật khẩu' : 'Không copy được', ok ? 'ok' : 'err')
+              },
+            },
+            `Pass: ${acc.secret_ref}`
+          )
+        : null
+
+      const copy2faBtn = acc.totp_secret
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm',
+              onclick: async () => {
+                const ok = await copyText(acc.totp_secret)
+                toast(ok ? 'Đã copy 2FA' : 'Không copy được', ok ? 'ok' : 'err')
               },
             },
             `2FA: ${acc.totp_secret}`
@@ -196,7 +203,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
           'div',
           {
             style:
-              'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;',
+              'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;',
           },
           h(
             'div',
@@ -208,7 +215,13 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
               (acc.type || '').toUpperCase()
             )
           ),
-          h('div', { style: 'display:flex;align-items:center;gap:6px;' }, copyBtn, actionEl)
+          h(
+            'div',
+            { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' },
+            copyPassBtn,
+            copy2faBtn,
+            actionEl
+          )
         )
       )
     }
@@ -227,12 +240,11 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       if (notifyParent) {
         opts.onStateChange?.(evaluateDirectedState(items), items)
       }
-    } catch {
-      // Không chặn khu làm việc chính nếu member chưa có quyền hoặc lỗi tạm thời
+    } catch (err) {
+      if (alive) toast(err.message, 'err')
     }
   }
 
-  // Đếm lùi cooldown mỗi giây để tự kích hoạt chuyển vị trí khi qua mốc 5 phút
   tickTimer = setInterval(() => {
     if (!alive || document.hidden || !items.length) return
     let changed = false
