@@ -341,12 +341,12 @@ export function createPersonalSection({ onStateChange }) {
     const pass = getDisplayPass(it)
     const isBusy = busy.has(it.id)
 
-    const baseCard = accountCard(
+    const card = accountCard(
       {
         ...it,
-        identifier: '',
-        secret_ref: '',
-        password: '',
+        type: it.mode === 'alias' ? '' : (it.type || ''),
+        identifier: name,
+        secret_ref: pass,
         totp_secret: '',
       },
       {
@@ -355,59 +355,18 @@ export function createPersonalSection({ onStateChange }) {
       },
     )
 
-    // Xóa các phần 2FA / lỗi / xóa / nội dung mặc định dư nếu có
-    baseCard
-      .querySelectorAll('[data-error-btn], [data-delete-btn], .totp-box, .acc-2fa, .acc-id, .acc-secret')
+    // Xóa phần 2FA và nút báo lỗi để card giống Khung chung nhưng không có 2FA
+    card
+      .querySelectorAll('.totp-box, .acc-2fa, [data-2fa], [data-totp], [data-error-btn], [data-delete-btn]')
       .forEach((n) => n.remove())
 
-    const nameRow = h(
-      'div',
-      { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;' },
-      h(
-        'strong',
-        { style: 'font-size:14px;color:#0f172a;word-break:break-all;' },
-        name || 'Tài khoản không tên'
-      ),
-      name
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'btn btn-ghost btn-xs',
-              onclick: () => copyText(name, 'Đã sao chép tên'),
-            },
-            'Copy'
-          )
-        : null
-    )
+    card.querySelectorAll('details, button').forEach((n) => {
+      if (/\b2FA\b/i.test(n.textContent || '')) {
+        n.remove()
+      }
+    })
 
-    const passRow = pass
-      ? h(
-          'div',
-          { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;' },
-          h('span', { class: 'muted', style: 'font-size:12.5px;' }, `Pass: ${pass}`),
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'btn btn-ghost btn-xs',
-              onclick: () => copyText(pass, 'Đã sao chép pass'),
-            },
-            'Copy'
-          )
-        )
-      : null
-
-    const infoBlock = h('div', { class: 'personal-active-info' }, nameRow, passRow)
-    const doneBtn = baseCard.querySelector('button.btn-primary, [data-done-btn]')
-
-    if (doneBtn && doneBtn.parentElement) {
-      doneBtn.parentElement.insertBefore(infoBlock, doneBtn)
-    } else {
-      baseCard.prepend(infoBlock)
-    }
-
-    return baseCard
+    return card
   }
 
   function renderRestSection(restItems) {
