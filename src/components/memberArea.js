@@ -11,28 +11,41 @@ export function renderMemberArea(container) {
   const accounts = h('section', { class: 'col col-content' })
   container.append(h('div', { class: 'layout' }, mini, main, accounts))
 
-  // Hàm sắp xếp vị trí `directedEl` theo trạng thái:
-  // - Có acc available -> đẩy lên đầu `accounts` (trên khung Chung / Cá nhân)
-  // - Cooldown > 5 phút -> đưa xuống sau khung Tổng (nếu có phần tử [data-total-box], nếu không thì cuối `accounts`)
+  let directedCtrl = null
+
   function placeDirectedBox(directedEl, state) {
     if (!directedEl || !state?.visible) return
-    if (state.hasAvailable) {
-      accounts.prepend(directedEl)
-    } else if (state.shouldCollapseBelowTotal) {
-      const totalBox = accounts.querySelector('[data-total-box]')
-      if (totalBox && totalBox.parentElement === accounts) {
-        totalBox.insertAdjacentElement('afterend', directedEl)
+    const workBoxes = accounts.querySelector('.work-boxes')
+    const sharedBox = accounts.querySelector('.work-box-shared')
+
+    if (state.allCooldownOver5Min) {
+      // Tất cả acc chỉ định cooldown > 5 phút -> thu gọn Acc Chỉ Định và đẩy Khung chung lên trên
+      if (workBoxes && sharedBox) {
+        workBoxes.prepend(sharedBox)
+        const totalBox = workBoxes.querySelector('[data-total-box]')
+        if (totalBox) {
+          totalBox.insertAdjacentElement('afterend', directedEl)
+        } else {
+          sharedBox.insertAdjacentElement('afterend', directedEl)
+        }
       } else {
         accounts.append(directedEl)
       }
+    } else if (state.hasAvailable) {
+      // Có acc chỉ định khả dụng -> đưa Acc Chỉ Định lên đầu
+      if (workBoxes) {
+        workBoxes.prepend(directedEl)
+      } else {
+        accounts.prepend(directedEl)
+      }
+    } else if (workBoxes && sharedBox) {
+      workBoxes.prepend(sharedBox)
+      sharedBox.insertAdjacentElement('afterend', directedEl)
     }
   }
 
-  let directedCtrl = null
-
   const stopAccountList = mountAccountList(accounts, {
     onCommonDone: async () => {
-      // Sau khi bấm Done 1 acc ở khung chung: nếu khung chỉ định có acc available thì tự dừng chạy chung
       const state = await directedCtrl?.refresh(true)
       if (state?.hasAvailable && typeof window.__stopCommonAutoRun === 'function') {
         window.__stopCommonAutoRun()

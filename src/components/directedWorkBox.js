@@ -26,6 +26,23 @@ function dedupeItems(list = []) {
   return out
 }
 
+function collapse2faInCard(cardEl) {
+  if (!cardEl) return
+  const targets = cardEl.querySelectorAll(
+    '[data-2fa], [data-totp], .totp-box, .twofa-box, .fa2-section'
+  )
+  for (const el of targets) {
+    if (!el.dataset.defaultCollapsedApplied) {
+      el.dataset.defaultCollapsedApplied = '1'
+      if (el.tagName === 'DETAILS') {
+        el.open = false
+      } else {
+        el.style.display = 'none'
+      }
+    }
+  }
+}
+
 export function evaluateDirectedState(list = []) {
   const arr = dedupeItems(list)
   if (!arr.length) {
@@ -75,6 +92,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
   let tickTimer = null
   let items = []
   const busy = new Set()
+  const default2faCollapsed = opts.collapse2fa ?? opts.totpCollapsed ?? true
 
   const metaEl = h('span', { class: 'box-meta' })
   const toggleBtn = h(
@@ -200,9 +218,15 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
 
       const cardEl = accountCard(acc, {
         busy: busy.has(key) || !isAvail,
+        collapse2fa: default2faCollapsed,
+        totpCollapsed: default2faCollapsed,
         onDone: (_id, totpSecret) => handleDone(acc, totpSecret),
         onReportError: (item) => handleReportError(item),
       })
+
+      if (default2faCollapsed) {
+        collapse2faInCard(cardEl)
+      }
 
       if (!isAvail && cdSec > 0) {
         cardEl.append(

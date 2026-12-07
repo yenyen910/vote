@@ -1,14 +1,7 @@
 import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
-import {
-  listAccounts,
-  importAccounts,
-  updateAccount,
-  deleteAccount,
-  getSettings,
-  moveAccountToDirected,
-} from '../../services/admin.js'
+import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
 import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
@@ -278,7 +271,7 @@ function parseAccountCsvText(text) {
   return { items, errors }
 }
 
-export function renderAccountsTab(el) {
+export function renderAccountsTab(el, opts = {}) {
   let rows = []
   let totalCount = 0
   let page = 1
@@ -288,6 +281,7 @@ export function renderAccountsTab(el) {
   let queuedForceSettings = false
   let rtTimer = null
   let searchTimer = null
+  const default2faCollapsed = opts.collapse2fa ?? opts.totpCollapsed ?? true
 
   const selectedIds = new Set()
   const movingIds = new Set()
@@ -1155,11 +1149,11 @@ export function renderAccountsTab(el) {
       return h('span', { class: 'muted', style: 'font-size:12px;' }, 'Chưa có')
     }
 
-    let shown = false
+    let shown = !default2faCollapsed
     const valSpan = h('code', {
       style: 'font-size:11px;background:#f1f5f9;padding:2px 6px;border-radius:4px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle;',
       title: secret,
-    }, '••••••')
+    }, shown ? secret : '••••••')
 
     const toggleBtn = h('button', {
       type: 'button',
@@ -1170,7 +1164,7 @@ export function renderAccountsTab(el) {
         valSpan.textContent = shown ? secret : '••••••'
         toggleBtn.textContent = shown ? 'Ẩn' : 'Hiện'
       },
-    }, 'Hiện')
+    }, shown ? 'Ẩn' : 'Hiện')
 
     const cpBtn = h('button', {
       type: 'button',
@@ -1369,7 +1363,15 @@ export function renderAccountsTab(el) {
     movingIds.add(a.id)
     renderTable()
     try {
-      await moveAccountToDirected(a.id)
+      await updateAccount(a.id, {
+        type: a.type,
+        identifier: a.identifier,
+        secret_ref: a.secret_ref ?? '',
+        totp_secret: normalizeTotpSecret(a.totp_secret || '') || null,
+        status: a.status ?? 'available',
+        cooldown_hours: String(a.cooldown_hours ?? defaultHours),
+        isassigned: true,
+      })
       selectedIds.delete(a.id)
       await broadcastBoardChanged('accounts')
       toast(`Đã chuyển "${a.identifier}" qua Kho Acc Chỉ Định.`, 'ok')
@@ -1506,7 +1508,8 @@ export function renderAccountsTab(el) {
               'aria-label': `Chuyển ${a.identifier} qua Kho Acc Chỉ Định`,
               onclick: () => moveToDirected(a),
             }, isMoving ? '…' : '->')
-          ))
+          )
+        )
       }))
     ))
   }

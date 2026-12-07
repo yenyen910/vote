@@ -8,7 +8,6 @@ import { onAccountsChanged } from '../services/realtime.js'
 import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
-import { mountDirectedWorkBox, evaluateDirectedState } from './directedWorkBox.js'
 import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
 
@@ -31,7 +30,7 @@ function fmtIdleTimer(sec) {
   return `${mm}:${ss}`
 }
 
-export function mountAccountList(el) {
+export function mountAccountList(el, opts = {}) {
   const hasTabs = SHARED_TABS.length > 0
   let activeType = hasTabs ? SHARED_TABS[0].id : 'all'
 
@@ -69,7 +68,6 @@ export function mountAccountList(el) {
   let prevHasReadyPersonal = null
   let idleRemainingSec = 0
   let lastSessionCheckAt = 0
-  let directedState = evaluateDirectedState([])
   const busy = new Set()
 
   const personal = createPersonalSection({
@@ -79,36 +77,11 @@ export function mountAccountList(el) {
     },
   })
 
-  // Tạo directedCtrl trước để lấy đúng directedCtrl.element duy nhất
-  const directedCtrl = mountDirectedWorkBox(null, {
-    onStateChange: (nextDirState) => {
-      directedState = nextDirState
-      arrangeBoxes()
-    },
-    onDoneAccount: async () => {
-      await load({ force: true })
-    },
-  })
-
   function arrangeBoxes() {
-    const directedEl = directedCtrl?.element
-    const personalOrder = prevHasReadyPersonal
+    const baseOrder = prevHasReadyPersonal
       ? [personal.root, sharedBox]
       : [sharedBox, personal.root]
-
-    if (!directedEl || !directedState?.visible) {
-      layout.replaceChildren(...personalOrder)
-      return
-    }
-
-    if (directedState.allCooldownOver5Min) {
-      // Tất cả acc chỉ định cooldown > 5 phút -> thu gọn Acc Chỉ Định và đẩy Khung chung lên trên
-      const withoutShared = personalOrder.filter((node) => node !== sharedBox)
-      layout.replaceChildren(sharedBox, directedEl, ...withoutShared)
-    } else {
-      // Có acc chỉ định khả dụng hoặc cooldown <= 5 phút -> ưu tiên Acc Chỉ Định lên trên
-      layout.replaceChildren(directedEl, ...personalOrder)
-    }
+    layout.replaceChildren(...baseOrder)
   }
 
   el.append(
@@ -302,13 +275,8 @@ export function mountAccountList(el) {
       idleRemainingSec = IDLE_TIMEOUT_SEC
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
-
-      const latestDir = await directedCtrl?.refresh(true)
-      const nextDirState = evaluateDirectedState(latestDir || [])
-      directedState = nextDirState
-      if (nextDirState.hasAvailable && hasClickedStart) {
-        await handleStop('manual', { silent: true })
-        toast('Có acc chỉ định khả dụng — đã tự dừng khung chung và ưu tiên khung Chỉ Định.', 'ok')
+      if (typeof opts.onCommonDone === 'function') {
+        await opts.onCommonDone()
       }
     } catch (e) {
       toast(e.message, 'err')
@@ -438,7 +406,6 @@ export function mountAccountList(el) {
   document.addEventListener('visibilitychange', handleVisibility)
 
   const stops = [
-    () => directedCtrl?.destroy(),
     () => clearInterval(ticker),
     () => document.removeEventListener('visibilitychange', handleVisibility),
     poll(el, () => {
