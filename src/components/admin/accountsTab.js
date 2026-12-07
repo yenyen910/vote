@@ -1,7 +1,14 @@
 import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
-import { listAccounts, importAccounts, updateAccount, deleteAccount, getSettings } from '../../services/admin.js'
+import {
+  listAccounts,
+  importAccounts,
+  updateAccount,
+  deleteAccount,
+  getSettings,
+  moveAccountToDirected,
+} from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
 import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
@@ -1362,15 +1369,7 @@ export function renderAccountsTab(el) {
     movingIds.add(a.id)
     renderTable()
     try {
-      await updateAccount(a.id, {
-        type: a.type,
-        identifier: a.identifier,
-        secret_ref: a.secret_ref ?? '',
-        totp_secret: normalizeTotpSecret(a.totp_secret || '') || null,
-        status: a.status ?? 'available',
-        cooldown_hours: String(a.cooldown_hours ?? defaultHours),
-        isassigned: true,
-      })
+      await moveAccountToDirected(a.id)
       selectedIds.delete(a.id)
       await broadcastBoardChanged('accounts')
       toast(`Đã chuyển "${a.identifier}" qua Kho Acc Chỉ Định.`, 'ok')
