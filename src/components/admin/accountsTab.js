@@ -60,6 +60,31 @@ function maxStormMultiplier(a) {
   return Math.max(fromRecs, Number(a.last_storm_multiplier) || 1)
 }
 
+function getCooldownRemainingSec(a) {
+  if (a?.available_at) {
+    const diffSec = Math.floor((new Date(a.available_at).getTime() - Date.now()) / 1000)
+    if (diffSec > 0) return diffSec
+  }
+  const rawSec = Number(a?.cooldown_remaining_sec)
+  return Number.isFinite(rawSec) && rawSec > 0 ? rawSec : 0
+}
+
+function getHolderName(a) {
+  return String(a?.assigned_to_name || a?.assigned_to || '').trim()
+}
+
+function isOffStatus(a) {
+  const st = String(a?.status || '').toLowerCase()
+  return ['locked', 'disabled', 'error', 'checkpoint', 'off'].includes(st) || a?.state === 'off'
+}
+
+function getEffectiveState(a) {
+  if (isOffStatus(a)) return 'off'
+  if (getHolderName(a)) return 'assigned'
+  if (getCooldownRemainingSec(a) > 0) return 'cooldown'
+  return 'free'
+}
+
 function csvCell(val) {
   const s = val == null ? '' : String(val)
   if (/[",\n\r;]/.test(s)) {
@@ -221,12 +246,17 @@ export function renderAccountsTab(el, user) {
     const lines = [headers.map(csvCell).join(',')]
     for (const a of shown) {
       const doneCount = doneRecordsOf(a).length
-      const cdSec = Number(a.cooldown_remaining_sec) || 0
-      const stateText = a.assigned_to_name
-        ? `Đang làm: ${a.assigned_to_name}`
-        : cdSec > 0
-        ? `Cooldown (${cdSec}s)`
-        : 'Sẵn sàng'
+      const effState = getEffectiveState(a)
+      const holder = getHolderName(a)
+      const cdSec = getCooldownRemainingSec(a)
+      const stateText =
+        effState === 'assigned'
+          ? `Đang làm: ${holder}`
+          : effState === 'cooldown'
+          ? `Cooldown (${cdSec}s)`
+          : effState === 'off'
+          ? STATES.off || 'Tắt / Lỗi'
+          : STATES.free || 'Sẵn sàng'
       lines.push(
         [
           fullDateLabel(f.date),
@@ -639,6 +669,7 @@ export function renderAccountsTab(el, user) {
 
   function openHistory(a) {
     const recs = doneRecordsOf(a)
+    const holder = getHolderName(a)
     const tableRows = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
       const rec = recs[idx]
       const runNum = idx + 1
@@ -649,7 +680,7 @@ export function renderAccountsTab(el, user) {
           'tr',
           {},
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
-          h('td', {}, rec.member_name || a.assigned_to_name || '—'),
+          h('td', {}, rec.member_name || holder || '—'),
           h('td', {}, formatTimeVN(timeIso)),
           h('td', {}, mult > 1 ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})` : 'Thường (x1)')
         )
@@ -787,17 +818,14 @@ export function renderAccountsTab(el, user) {
       if (a.isassigned) return false
       if (f.type && a.type !== f.type) return false
       if (f.state) {
-        const cdSec = Number(a.cooldown_remaining_sec) || 0
-        if (f.state === 'assigned' && !a.assigned_to_name) return false
-        if (f.state === 'cooldown' && cdSec <= 0) return false
-        if (f.state === 'free' && (a.assigned_to_name || cdSec > 0)) return false
-        if (f.state === 'off' && !['locked', 'disabled', 'error'].includes(a.status || '')) return false
+        if (getEffectiveState(a) !== f.state) return false
       }
       if (f.q) {
+        const holder = getHolderName(a).toLowerCase()
         const matchId = (a.identifier || '').toLowerCase().includes(f.q)
         const matchPass = (a.secret_ref || '').toLowerCase().includes(f.q)
         const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
-        const matchHolder = (a.assigned_to_name || '').toLowerCase().includes(f.q)
+        const matchHolder = holder.includes(f.q)
         if (!matchId && !matchPass && !matchTotp && !matchHolder) return false
       }
       if (f.storm) {
@@ -813,7 +841,7 @@ export function renderAccountsTab(el, user) {
     if (f.sort === 'done_desc') return [...filtered].sort((a, b) => doneRecordsOf(b).length - doneRecordsOf(a).length)
     if (f.sort === 'cooldown_asc') {
       return [...filtered].sort(
-        (a, b) => (Number(a.cooldown_remaining_sec) || Number.MAX_SAFE_INTEGER) - (Number(b.cooldown_remaining_sec) || Number.MAX_SAFE_INTEGER)
+        (a, b) => (getCooldownRemainingSec(a) || Number.MAX_SAFE_INTEGER) - (getCooldownRemainingSec(b) || Number.MAX_SAFE_INTEGER)
       )
     }
     return filtered
@@ -863,10 +891,16 @@ export function renderAccountsTab(el, user) {
   }
 
   function stateCell(a) {
-    if (a.assigned_to_name) return tag(`Đang làm: ${a.assigned_to_name}`, 'assigned')
-    const cdSec = Number(a.cooldown_remaining_sec) || 0
-    if (cdSec > 0 && a.available_at) {
-      const t = tag(countdownClock(a.available_at) || STATES.free, 'cooldown')
+    const effState = getEffectiveState(a)
+    if (effState === 'off') {
+      return tag(STATES.off || 'Tắt / Lỗi', 'off')
+    }
+    if (effState === 'assigned') {
+      const holder = getHolderName(a)
+      return tag(holder ? `Đang làm: ${holder}` : (STATES.assigned || 'Đang làm'), 'assigned')
+    }
+    if (effState === 'cooldown' && a.available_at) {
+      const t = tag(countdownClock(a.available_at) || STATES.cooldown || 'Cooldown', 'cooldown')
       t.dataset.until = a.available_at
       return t
     }
@@ -1034,7 +1068,8 @@ export function renderAccountsTab(el, user) {
         rpcAuthed('admin_list_accounts')
       )
       if (!alive) return
-      rows = (Array.isArray(res) ? res : []).filter((a) => !a.isassigned)
+      const list = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : []
+      rows = list.filter((a) => !a.isassigned)
       const validIds = new Set(rows.map((r) => r.id))
       for (const id of [...selectedIds]) {
         if (!validIds.has(id)) selectedIds.delete(id)
