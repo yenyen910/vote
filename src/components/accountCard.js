@@ -302,7 +302,7 @@ export function accountCard(
         { style: 'display:flex;flex-direction:column;gap:10px;' },
         makeQuickBtn('identifier', 'Sai email / tài khoản vô hiệu hóa'),
         makeQuickBtn('password', 'Sai mật khẩu'),
-        makeQuickBtn('checkpoint', 'Checkpoint / xác minh'),
+        makeQuickBtn('2fa', '2FA'),
         h(
           'button',
           {

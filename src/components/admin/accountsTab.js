@@ -11,6 +11,7 @@ import { tag, typeBadge } from '../badges.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
+const FETCH_LIMIT = 2000
 
 function normalizeTotpSecret(input) {
   const raw = String(input || '').trim()
@@ -57,19 +58,28 @@ const runsOf = (a) => (a.records || []).slice(0, MAX_DAILY_RUNS)
 
 function lockInfo(a) {
   const r = [...(a.records || [])].reverse().find(isErrorRecord)
+  const reason = String(
+    a?.lock_reason ||
+      a?.error_reason ||
+      r?.error_reason ||
+      r?.reason ||
+      r?.check_note ||
+      ''
+  ).trim()
 
   return {
     by: String(
       r?.member_name ||
-      a?.locked_by_name ||
-      a?.locked_by ||
-      ''
+        a?.locked_by_name ||
+        a?.locked_by ||
+        ''
     ).trim(),
     at:
       r?.event_at ||
       r?.checked_at ||
       a?.locked_at ||
       null,
+    reason,
   }
 }
 function maxStormMultiplier(a) {
@@ -233,6 +243,7 @@ export function renderAccountsTab(el, user) {
   let alive = true
   let rows = []
   let page = 1
+  let dbTotalCount = 0
   let defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
   let searchTimer = null
@@ -1112,7 +1123,7 @@ results.forEach((r, i) => {
   const status = String(a?.status || '').toLowerCase()
 
   if (status === 'locked') {
-    const { by, at } = lockInfo(a)
+    const { by, at, reason } = lockInfo(a)
 
     return h(
       'div',
@@ -1132,6 +1143,13 @@ results.forEach((r, i) => {
           style: 'font-size:11px;margin-top:2px;color:#dc2626;',
         },
         `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`
+     ),
+     h(
+         'div',
+         {
+           style: 'font-size:11px;margin-top:2px;color:#7f1d1d;max-width:240px;white-space:normal;word-break:break-word;',
+         },
+         `Lý do: ${reason || 'Chưa ghi lý do'}`
       )
     )
   }
@@ -1255,7 +1273,7 @@ results.forEach((r, i) => {
       0
     )
 
-    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}).`
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}; tổng kho: ${dbTotalCount}).`
     summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
     pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
     prevPageBtn.disabled = page <= 1
@@ -1355,11 +1373,26 @@ results.forEach((r, i) => {
 
   async function loadAll() {
     try {
-      const res = await rpcAuthed('admin_list_accounts', { p_date: f.date }).catch(() =>
-        rpcAuthed('admin_list_accounts')
+      const res = await rpcAuthed('admin_list_accounts', {
+        p_date: f.date,
+        p_limit: FETCH_LIMIT,
+        p_offset: 0,
+      }).catch(() =>
+        rpcAuthed('admin_list_accounts', {
+          p_limit: FETCH_LIMIT,
+          p_offset: 0,
+        })
       )
       if (!alive) return
       const list = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : []
+      const rawTotal = Array.isArray(res)
+        ? list[0]?.total_count
+        : (res?.total_count ?? res?.total)
+      const parsedTotal = Number(rawTotal)
+      dbTotalCount =
+        rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
+          ? parsedTotal
+          : list.length
       rows = list.filter((a) => !a.isassigned)
       const validIds = new Set(rows.map((r) => r.id))
       for (const id of [...selectedIds]) {
