@@ -236,7 +236,7 @@ if (!TYPES[type]) {
 }
 
 itemMap.set(
-  `${type}|${rawIden.toLowerCase()}`,
+  rawIden.toLowerCase(),
   {
     type,
     identifier: rawIden,
@@ -856,13 +856,24 @@ loadAll()
   renderDateBar()
 
   async function importDirectedRows(items) {
-    const keyOf = (type, identifier) => `${type}|${String(identifier).toLowerCase()}`
-    const existing = new Map(rows.map((row) => [keyOf(row.type, row.identifier), row]))
+    const keyOf = (type, identifier) =>
+      `${String(type || '').trim().toLowerCase()}|${String(identifier || '').trim().toLowerCase()}`
+    const byTypeAndId = new Map()
+    const byIdOnly = new Map()
+
+    for (const row of rows) {
+      const idKey = String(row.identifier || '').trim().toLowerCase()
+      if (!idKey) continue
+      byTypeAndId.set(keyOf(row.type, idKey), row)
+      if (!byIdOnly.has(idKey)) byIdOnly.set(idKey, row)
+    }
+
     const toCreate = []
     const toUpdate = []
 
     for (const item of items) {
-      const old = existing.get(keyOf(item.type, item.identifier))
+      const idKey = String(item.identifier || '').trim().toLowerCase()
+      const old = byTypeAndId.get(keyOf(item.type, idKey)) || byIdOnly.get(idKey)
       if (old) toUpdate.push([old, item])
       else toCreate.push(item)
     }
@@ -882,7 +893,7 @@ loadAll()
             type: item.type,
             identifier: item.identifier,
             secret_ref: item.secret_ref,
-            totp_secret: item.totp_secret || normalizeTotpSecret(old.totp_secret) || null,
+            totp_secret: item.totp_secret || null,
             status: old.status ?? 'available',
             cooldown_hours: String(old.cooldown_hours ?? defaultHours),
           },
