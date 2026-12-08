@@ -1,6 +1,6 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
-import { onBoardChanged } from '../services/realtime.js'
+import { broadcastBoardChanged, onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 import { openDialog } from './dialog.js'
 
@@ -22,6 +22,16 @@ export function renderSubgroupsTab(container, user) {
   let selectedTeamFilter = 'ALL'
   let selectedSubgroupFilter = 'ALL'
   let memberSearchQuery = ''
+  const selectedMemberIds = new Set()
+  const bulkMemberKpiInput = h('input', {
+    class: 'input',
+    type: 'number',
+    min: '0',
+    step: '1',
+    placeholder: 'KPI / ngày',
+    style: 'width:120px;',
+    'aria-label': 'KPI mặc định mỗi ngày',
+  })
 
   const statusLine = h('p', { class: 'notice', role: 'status' }, 'Đang tải dữ liệu nhóm nhỏ & KPI…')
   const filterTabsBar = h('div', {
@@ -120,8 +130,35 @@ export function renderSubgroupsTab(container, user) {
     const sgReport = report.find((r) => r.subgroup_id === m.subgroup_id)
     const done = Number(stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
     const kpi =
-      Number(stat?.kpi_target ?? sgReport?.target_votes ?? m.kpi_votes ?? m.kpi_target ?? 0) || 0
+      Number(stat?.kpi_target ?? m.daily_kpi_target ?? sgReport?.target_votes ?? m.kpi_votes ?? m.kpi_target ?? 0) || 0
     return { done, kpi }
+  }
+
+  async function saveMemberKpi(userIds, rawValue, button, clearSelection = false) {
+    const ids = userIds.map(String)
+    if (!ids.length) return toast('Hãy chọn ít nhất 1 thành viên.', 'err')
+    const value = Number(String(rawValue).trim())
+    if (!Number.isFinite(value) || value < 0) return toast('KPI phải là số >= 0.', 'err')
+
+    button.disabled = true
+    try {
+      const dailyKpi = Math.floor(value)
+      await rpcAuthed('admin_set_member_daily_kpi', {
+        p_user_ids: ids,
+        p_daily_kpi: dailyKpi,
+      })
+      await broadcastBoardChanged('member_daily_kpis')
+      if (clearSelection) {
+        selectedMemberIds.clear()
+        bulkMemberKpiInput.value = ''
+      }
+      toast(`Đã giao KPI ${dailyKpi}/ngày cho ${ids.length} thành viên.`, 'ok')
+      await load()
+    } catch (err) {
+      toast(err.message, 'err')
+    } finally {
+      button.disabled = false
+    }
   }
 
   function renderFilterTabs() {
@@ -755,6 +792,64 @@ export function renderSubgroupsTab(container, user) {
       },
     })
 
+    const allFilteredSelected =
+      filteredAssignable.length > 0 &&
+      filteredAssignable.every((m) => selectedMemberIds.has(String(m.id)))
+    const someFilteredSelected = filteredAssignable.some((m) => selectedMemberIds.has(String(m.id)))
+    const selectAllCb = h('input', {
+      type: 'checkbox',
+      'aria-label': 'Chọn tất cả thành viên đang lọc',
+      checked: allFilteredSelected,
+      onchange: (e) => {
+        for (const m of filteredAssignable) {
+          const id = String(m.id)
+          if (e.target.checked) selectedMemberIds.add(id)
+          else selectedMemberIds.delete(id)
+        }
+        renderMemberAssignment()
+      },
+    })
+    selectAllCb.indeterminate = !allFilteredSelected && someFilteredSelected
+
+    const clearSelectionBtn = selectedMemberIds.size
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm',
+            onclick: () => {
+              selectedMemberIds.clear()
+              renderMemberAssignment()
+            },
+          },
+          'Bỏ chọn'
+        )
+      : null
+    const bulkKpiBtn = isAdmin
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-primary btn-sm',
+            disabled: selectedMemberIds.size === 0,
+            onclick: () =>
+              saveMemberKpi([...selectedMemberIds], bulkMemberKpiInput.value, bulkKpiBtn, true),
+          },
+          'Giao KPI đã chọn'
+        )
+      : null
+    const memberSelectionToolbar = h(
+      'div',
+      {
+        style:
+          'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
+      },
+      h('strong', { style: 'font-size:12.5px;' }, `Đã chọn: ${selectedMemberIds.size} thành viên`),
+      clearSelectionBtn,
+      isAdmin ? bulkMemberKpiInput : null,
+      bulkKpiBtn
+    )
+
     const tbody = h('tbody')
 
     for (const m of pagedMembers) {
@@ -763,6 +858,40 @@ export function renderSubgroupsTab(container, user) {
       const { done, kpi } = getMemberDoneKpi(m)
       const pct = kpi > 0 ? Math.min(100, Math.round((done / kpi) * 100)) : 0
       const isDone = kpi > 0 && done >= kpi
+      const memberId = String(m.id)
+      const memberCheckbox = h('input', {
+        type: 'checkbox',
+        checked: selectedMemberIds.has(memberId),
+        'aria-label': `Chọn ${m.name}`,
+        onchange: (e) => {
+          if (e.target.checked) selectedMemberIds.add(memberId)
+          else selectedMemberIds.delete(memberId)
+          renderMemberAssignment()
+        },
+      })
+      const memberKpiInput = isAdmin
+        ? h('input', {
+            class: 'input',
+            type: 'number',
+            min: '0',
+            step: '1',
+            value: String(kpi),
+            style: 'width:86px;padding:4px 6px;font-size:12px;',
+            'aria-label': `KPI mặc định mỗi ngày cho ${m.name}`,
+          })
+        : null
+      const saveMemberKpiBtn = isAdmin
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm',
+              onclick: () =>
+                saveMemberKpi([m.id], memberKpiInput.value, saveMemberKpiBtn),
+            },
+            'Lưu KPI'
+          )
+        : null
 
       const subSelect = h(
         'select',
@@ -805,6 +934,7 @@ export function renderSubgroupsTab(container, user) {
         h(
           'tr',
           {},
+          h('td', {}, memberCheckbox),
           h('td', {}, h('strong', {}, m.name), h('div', { style: 'font-size:11px; color:var(--muted);' }, m.code)),
           h('td', {}, m.team_name || h('span', { style: 'color:#b91c1c;' }, 'Chưa có Team')),
           h(
@@ -830,7 +960,15 @@ export function renderSubgroupsTab(container, user) {
               h('div', {
                 style: `width:${pct}%;height:100%;background:${isDone ? '#16a34a' : '#2563eb'};border-radius:999px;`,
               })
-            )
+            ),
+            isAdmin
+              ? h(
+                  'div',
+                  { style: 'display:flex;align-items:center;gap:5px;margin-top:6px;' },
+                  memberKpiInput,
+                  saveMemberKpiBtn
+                )
+              : null
           ),
           h(
             'td',
@@ -906,6 +1044,7 @@ export function renderSubgroupsTab(container, user) {
         h('h4', { style: 'margin:0;' }, `Phân công Nhóm nhỏ & Role Rà soát vote (${pagedMembers.length} / trang ${memberPage})`),
         searchInput
       ),
+      memberSelectionToolbar,
       subgroupFilterPills,
       h(
         'div',
@@ -919,6 +1058,7 @@ export function renderSubgroupsTab(container, user) {
             h(
               'tr',
               {},
+              h('th', { style: 'width:36px;' }, selectAllCb),
               ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Done / KPI', 'Quyền Rà soát', 'Thao tác'].map(
                 (t) => h('th', {}, t)
               )
@@ -983,7 +1123,7 @@ export function renderSubgroupsTab(container, user) {
         if (alive && !document.hidden) load()
       }, 1500)
     },
-    ['users', 'teams', 'subgroups', 'subgroup_daily_kpis']
+    ['users', 'teams', 'subgroups', 'subgroup_daily_kpis', 'member_daily_kpis']
   )
 
   load()

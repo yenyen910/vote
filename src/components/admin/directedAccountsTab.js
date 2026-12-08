@@ -8,6 +8,7 @@ import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
+import { openAccountKpiDialog } from './accountKpiDialog.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
@@ -778,6 +779,16 @@ loadAll()
     'Sửa đã chọn'
   )
 
+  const bulkKpiBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-outline btn-sm',
+      onclick: () => openAccountKpiDialog([...selectedAccounts.values()], loadAll),
+    },
+    'Đặt KPI acc'
+  )
+
   const bulkDeleteBtn = h(
     'button',
     {
@@ -804,6 +815,7 @@ loadAll()
       memberCombobox.element,
       assignBtn,
       bulkEditBtn,
+      bulkKpiBtn,
       bulkDeleteBtn
     ),
     h('span', { class: 'muted', style: 'font-size:12px;' }, 'Giao hoặc đổi người nhận cho bất kỳ tài khoản nào')
@@ -1768,6 +1780,7 @@ loadAll()
     const actionsDisabled = bulkBusy || selectedIds.size === 0
     assignBtn.disabled = actionsDisabled
     bulkEditBtn.disabled = actionsDisabled
+    bulkKpiBtn.disabled = actionsDisabled
     bulkDeleteBtn.disabled = actionsDisabled
 
     const pageSlice = applyFilterAndSort(rows)
@@ -1874,6 +1887,14 @@ loadAll()
                 { class: 'row-actions' },
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
+                h(
+                  'button',
+                  {
+                    class: 'btn btn-ghost btn-sm',
+                    onclick: () => openAccountKpiDialog([a], loadAll),
+                  },
+                  'KPI'
+                ),
                 h(
                   'button',
                   {

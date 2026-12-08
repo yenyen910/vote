@@ -21,7 +21,10 @@ export function renderShell(root, user, onLogout, menu = []) {
     class: 'topbar-right',
     style: 'display:flex;align-items:center;gap:10px;',
   })
-  const stopActiveBadge = mountActiveMembersHeaderBadge(headerRight, { windowMinutes: 15 })
+  const canViewActiveMembers = [ROLES.ADMIN, ROLES.LEADER].includes(user?.role)
+  const stopActiveBadge = canViewActiveMembers
+    ? mountActiveMembersHeaderBadge(headerRight, { windowMinutes: 15 })
+    : null
 
   const cleanupShell = () => {
     if (typeof stopActiveBadge === 'function') stopActiveBadge()
