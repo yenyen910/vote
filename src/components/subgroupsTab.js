@@ -1,5 +1,5 @@
 import { h } from '../utils/dom.js'
-import { rpcAuthed } from '../services/api.js'
+import { rpc, rpcAuthed } from '../services/api.js'
 import { broadcastBoardChanged, onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 import { openDialog } from './dialog.js'
@@ -1115,7 +1115,7 @@ export function renderSubgroupsTab(container, user) {
         rpcAuthed('admin_list_teams_with_subgroups'),
         rpcAuthed('admin_list_users'),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
-        rpcAuthed('get_member_daily_progress', { p_kpi_date: selectedDate }),
+        rpc('get_member_daily_progress', { p_kpi_date: selectedDate, p_code: null }),
       ])
       if (!alive || version !== loadVersion) return
       teams = teamList || []

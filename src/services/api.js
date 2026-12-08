@@ -43,7 +43,7 @@ export async function rpc(fn, params = {}) {
     const { data, error } = await supabase.rpc(fn, params)
     if (error) {
       console.error(`[RPC ${fn}]`, error)
-      const key = Object.keys(ERRORS).find((k) => error.message.includes(k))
+      const key = Object.keys(ERRORS).find((k) => (error.message || '').includes(k))
       throw Object.assign(new Error(key ? ERRORS[key] : (error.message || DEFAULT_ERROR)), { key })
     }
     return data
