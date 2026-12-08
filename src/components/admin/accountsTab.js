@@ -307,7 +307,7 @@ export function renderAccountsTab(el, user) {
           total = offset + list.length
         }
 
-        allRows.push(...list.filter((account) => !account.isassigned))
+        allRows.push(...list)
         offset += exportLimit
       }
 
@@ -893,6 +893,8 @@ export function renderAccountsTab(el, user) {
             const failed = results.filter((result) => result.status === 'rejected')
             d.close()
             await broadcastBoardChanged('accounts')
+            bulkEditBusy = false
+            if (alive) renderTable()
             await loadAll()
 
             const firstError = failed[0]?.reason?.message
@@ -1455,7 +1457,7 @@ results.forEach((r, i) => {
         loadAll()
         return
       }
-      rows = list.filter((a) => !a.isassigned)
+      rows = list
       renderTable()
     } catch (err) {
       if (alive && seq === requestSeq) toast(err.message, 'err')

@@ -57,6 +57,14 @@ const runsOf = (a) => (a.records || []).slice(0, MAX_DAILY_RUNS)
 
 function lockInfo(a) {
   const r = [...(a.records || [])].reverse().find(isErrorRecord)
+  const reason = String(
+    a?.lock_reason ||
+      a?.error_reason ||
+      r?.error_reason ||
+      r?.reason ||
+      r?.check_note ||
+      ''
+  ).trim()
 
   return {
     by: String(
@@ -73,6 +81,7 @@ function lockInfo(a) {
       r?.checked_at ||
       a?.locked_at ||
       null,
+    reason,
   }
 }
 function maxStormMultiplier(a) {
@@ -442,6 +451,7 @@ export function renderDirectedAccountsTab(el, user) {
   let members = []
   let page = 1
   let dbTotalCount = 0
+  let assigneeSummary = []
   let defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
   let searchTimer = null
@@ -452,7 +462,7 @@ export function renderDirectedAccountsTab(el, user) {
   const selectedAccounts = new Map()
   const deletingIds = new Set()
   let bulkBusy = false
-  const f = { q: '', type: '', state: '', assignState: '', storm: '', sort: 'default', date: vnDateStr(0) }
+  const f = { q: '', type: '', state: '', assignState: '', assignee: '', storm: '', sort: 'default', date: vnDateStr(0) }
 function recipientOf(a) {
   const rawId = a?.assigned_to_user_id || a?.assigned_id
   const id = rawId ? String(rawId) : ''
@@ -676,6 +686,7 @@ loadAll()
       'aria-label': 'Lọc đã giao hoặc chưa giao',
       onchange: () => {
         f.assignState = assignFilterSel.value
+        f.assignee = ''
         page = 1
         renderTable()
       },
@@ -1309,6 +1320,7 @@ loadAll()
 
   function applyFilterAndSort(source, skipRecipient = false) {
     const filtered = source.filter((a) => {
+      if (f.assignee && (recipientOf(a).name || 'Chưa giao') !== f.assignee) return false
       if (f.assignState && !skipRecipient) {
         if (f.assignState.startsWith('u:')) {
           if (recipientOf(a).id !== f.assignState.slice(2)) return false
@@ -1650,48 +1662,44 @@ loadAll()
     d.el.addEventListener('close', () => assigneeCombobox.destroy(), { once: true })
   }
 
-  function renderRecipientSummary(list) {
-    const groups = new Map()
-    for (const account of list) {
-      const recipient = recipientOf(account)
-      const key = recipient.id || 'unassigned'
-      const group = groups.get(key) || {
-        id: recipient.id,
-        name: recipient.name || 'Chưa giao',
-        count: 0,
-        locked: 0,
-      }
-      group.count++
-      if (getEffectiveState(account) === 'locked') group.locked++
-      groups.set(key, group)
+  function renderAssigneeBadges(summaryList = []) {
+    if (!Array.isArray(summaryList) || !summaryList.length) {
+      recipientSummary.replaceChildren()
+      return
     }
 
-    recipientSummary.replaceChildren(
-      ...Array.from(groups.entries()).map(([key, group]) =>
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'btn btn-ghost btn-sm',
-            style: 'text-align:left;border:1px solid #e2e8f0;background:#fff;',
-            title: `Lọc acc của ${group.name}`,
-            onclick: () => {
-              f.assignState = group.id ? `u:${group.id}` : 'unassigned'
-              assignFilterSel.value = f.assignState
-              page = 1
-              renderTable()
-            },
+    const chips = summaryList.map((entry) => {
+      const name = entry.assignee || 'Chưa giao'
+      const total = Number(entry.total) || 0
+      const locked = Number(entry.locked) || 0
+      const label = locked > 0 ? `${name}: ${total} acc · ${locked} khóa` : `${name}: ${total} acc`
+      const isActive = f.assignee === name
+
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: `btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`,
+          style: 'border:1px solid #cbd5e1;border-radius:8px;font-weight:600;',
+          onclick: () => {
+            f.assignee = isActive ? '' : name
+            f.assignState = ''
+            assignFilterSel.value = ''
+            page = 1
+            loadAll()
           },
-          `${group.name}: ${group.count} acc${group.locked ? ` · ${group.locked} khóa` : ''}`,
-        ),
-      ),
-    )
+        },
+        label
+      )
+    })
+
+    recipientSummary.replaceChildren(...chips)
   }
 
   function stateCell(a) {
     const effState = getEffectiveState(a)
     if (effState === 'locked') {
-      const { by, at } = lockInfo(a)
+      const { by, at, reason } = lockInfo(a)
       return h(
         'div',
         { style: 'display:flex;flex-direction:column;gap:3px;' },
@@ -1700,6 +1708,11 @@ loadAll()
           'small',
           { style: 'color:#b91c1c;font-weight:600;font-size:12px;' },
           `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`,
+        ),
+        h(
+          'small',
+          { style: 'color:#7f1d1d;font-size:11.5px;max-width:240px;white-space:normal;word-break:break-word;' },
+          `Lý do: ${reason || 'Chưa ghi lý do'}`,
         ),
       )
     }
@@ -1758,11 +1771,11 @@ loadAll()
     bulkDeleteBtn.disabled = actionsDisabled
 
     const pageSlice = applyFilterAndSort(rows)
-    renderRecipientSummary(applyFilterAndSort(rows, true))
+    renderAssigneeBadges(assigneeSummary)
     const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
     if (page > totalPages) page = totalPages
     const startIdx = dbTotalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
-    const endIdx = Math.min(dbTotalCount, startIdx - 1 + rows.length)
+    const endIdx = Math.min(dbTotalCount, startIdx - 1 + pageSlice.length)
 
     const totalDonePage = pageSlice.reduce((s, a) => s + doneRecordsOf(a).length, 0)
     const totalStormPage = pageSlice.reduce(
@@ -1893,6 +1906,7 @@ loadAll()
           p_isassigned: true,
         }).catch(() =>
           rpcAuthed('admin_list_directed_accounts', {
+            p_date: f.date,
             p_limit: ACCOUNTS_PER_PAGE,
             p_offset: offset,
             p_q: f.q || null,
@@ -1907,6 +1921,7 @@ loadAll()
       ])
       if (!alive || seq !== requestSeq) return
       const rawAcc = Array.isArray(accList) ? accList : (accList?.items || accList?.rows || [])
+      assigneeSummary = Array.isArray(accList?.assignee_summary) ? accList.assignee_summary : []
       rows = rawAcc
       const rawTotal = Array.isArray(accList)
         ? rawAcc[0]?.total_count
