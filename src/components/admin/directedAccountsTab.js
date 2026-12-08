@@ -11,7 +11,6 @@ import { tag, typeBadge } from '../badges.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
-const FETCH_LIMIT = 2000
 
 function normalizeTotpSecret(input) {
   const raw = String(input || '').trim()
@@ -446,8 +445,11 @@ export function renderDirectedAccountsTab(el, user) {
   let defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
   let searchTimer = null
+  let requestSeq = 0
+  let membersLoaded = false
 
   const selectedIds = new Set()
+  const selectedAccounts = new Map()
   const deletingIds = new Set()
   let bulkBusy = false
   const f = { q: '', type: '', state: '', assignState: '', storm: '', sort: 'default', date: vnDateStr(0) }
@@ -486,63 +488,99 @@ loadAll()
     },
   })
 
-  function exportDirectedCsv() {
-    const shown = applyFilterAndSort(rows)
-    if (!shown.length) {
-      return toast('Không có dữ liệu acc chỉ định để xuất CSV.', 'err')
+  async function exportDirectedCsv(button) {
+    button.disabled = true
+    try {
+      const exportLimit = 1000
+      const allRows = []
+      let total = null
+      let offset = 0
+
+      while (total == null || offset < total) {
+        const res = await rpcAuthed('admin_list_directed_accounts', {
+          p_date: f.date,
+          p_limit: exportLimit,
+          p_offset: offset,
+          p_q: f.q || null,
+          p_type: f.type || null,
+          p_state: f.state || null,
+        })
+        const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+        const rawTotal = Array.isArray(res)
+          ? list[0]?.total_count
+          : (res?.total_count ?? res?.total)
+        const parsedTotal = Number(rawTotal)
+        if (rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0) {
+          total = parsedTotal
+        } else if (list.length < exportLimit) {
+          total = offset + list.length
+        }
+
+        allRows.push(...list)
+        offset += exportLimit
+      }
+
+      const shown = applyFilterAndSort(allRows)
+      if (!shown.length) {
+        return toast('Không có dữ liệu acc chỉ định để xuất CSV.', 'err')
+      }
+      const headers = [
+        'Ngày',
+        'Loại',
+        'Tài khoản',
+        'Mật khẩu',
+        'Key 2FA',
+        'Đang giao cho',
+        'Trạng thái',
+        'Lượt Done ngày',
+      ]
+      const lines = [headers.map(csvCell).join(',')]
+      for (const a of shown) {
+        const doneCount = doneRecordsOf(a).length
+        const recipient = recipientOf(a)
+        const effState = getEffectiveState(a)
+        const cdSec = getCooldownRemainingSec(a)
+        const lockedBy = lockInfo(a).by
+        const stateText =
+          effState === 'assigned'
+            ? `Đang làm: ${getHolderName(a)}`
+            : effState === 'cooldown'
+              ? `Cooldown (${cdSec}s)`
+              : effState === 'locked'
+                ? `Tạm khóa${lockedBy ? ` (báo bởi ${lockedBy})` : ''}`
+                : effState === 'off'
+                  ? STATES.off || 'Tắt / Lỗi'
+                  : STATES.free || 'Sẵn sàng'
+        lines.push(
+          [
+            fullDateLabel(f.date),
+            TYPES[a.type] || a.type || '',
+            a.identifier || '',
+            a.secret_ref || '',
+            normalizeTotpSecret(a.totp_secret || ''),
+            recipient.name || 'Chưa giao',
+            stateText,
+            doneCount,
+          ]
+            .map(csvCell)
+            .join(',')
+        )
+      }
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `kho_acc_chi_dinh_${f.date}.csv`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      toast(`Đã xuất CSV (${shown.length} acc chỉ định).`, 'ok')
+    } catch (err) {
+      toast(err.message, 'err')
+    } finally {
+      button.disabled = false
     }
-    const headers = [
-      'Ngày',
-      'Loại',
-      'Tài khoản',
-      'Mật khẩu',
-      'Key 2FA',
-      'Đang giao cho',
-      'Trạng thái',
-      'Lượt Done ngày',
-    ]
-    const lines = [headers.map(csvCell).join(',')]
-    for (const a of shown) {
-      const doneCount = doneRecordsOf(a).length
-      const recipient = recipientOf(a)
-      const effState = getEffectiveState(a)
-      const cdSec = getCooldownRemainingSec(a)
-      const lockedBy = lockInfo(a).by
-      const stateText =
-        effState === 'assigned'
-          ? `Đang làm: ${getHolderName(a)}`
-          : effState === 'cooldown'
-          ? `Cooldown (${cdSec}s)`
-          : effState === 'locked'
-          ? `Tạm khóa${lockedBy ? ` (báo bởi ${lockedBy})` : ''}`
-          : effState === 'off'
-          ? STATES.off || 'Tắt / Lỗi'
-          : STATES.free || 'Sẵn sàng'
-      lines.push(
-        [
-          fullDateLabel(f.date),
-          TYPES[a.type] || a.type || '',
-          a.identifier || '',
-          a.secret_ref || '',
-          normalizeTotpSecret(a.totp_secret || ''),
-          recipient.name || 'Chưa giao',
-          stateText,
-          doneCount,
-        ]
-          .map(csvCell)
-          .join(',')
-      )
-    }
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `kho_acc_chi_dinh_${f.date}.csv`
-    document.body.append(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    toast(`Đã xuất CSV (${shown.length} acc chỉ định).`, 'ok')
   }
 
   function renderDateBar() {
@@ -577,7 +615,7 @@ loadAll()
           type: 'button',
           class: 'btn btn-primary btn-sm',
           style: 'white-space:nowrap;',
-          onclick: exportDirectedCsv,
+          onclick: (event) => exportDirectedCsv(event.currentTarget),
         },
         'Xuất CSV'
       )
@@ -594,8 +632,8 @@ loadAll()
       page = 1
       clearTimeout(searchTimer)
       searchTimer = setTimeout(() => {
-        if (alive) renderTable()
-      }, 200)
+        if (alive) loadAll()
+      }, 250)
     },
   })
 
@@ -607,7 +645,7 @@ loadAll()
       onchange: () => {
         f.type = type.value
         page = 1
-        renderTable()
+        loadAll()
       },
     },
     h('option', { value: '' }, 'Mọi loại'),
@@ -622,7 +660,7 @@ loadAll()
       onchange: () => {
         f.state = stateSel.value
         page = 1
-        renderTable()
+        loadAll()
       },
     },
     h('option', { value: '' }, 'Mọi trạng thái'),
@@ -784,7 +822,7 @@ loadAll()
       onclick: () => {
         if (page <= 1) return
         page -= 1
-        renderTable()
+        loadAll()
       },
     },
     '« Trang trước'
@@ -796,10 +834,10 @@ loadAll()
       type: 'button',
       class: 'btn btn-ghost btn-sm',
       onclick: () => {
-        const totalPages = Math.max(1, Math.ceil(applyFilterAndSort(rows).length / ACCOUNTS_PER_PAGE))
+        const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
         if (page >= totalPages) return
         page += 1
-        renderTable()
+        loadAll()
       },
     },
     'Trang sau »'
@@ -1195,6 +1233,7 @@ loadAll()
         p_admin_code: user?.code || null,
       })
       selectedIds.clear()
+      selectedAccounts.clear()
       memberCombobox.setValue('')
       toast(`Đã giao ${ids.length} acc chỉ định.`, 'ok')
       await broadcastBoardChanged('accounts')
@@ -1219,6 +1258,7 @@ loadAll()
     try {
       await rpcAuthed('admin_delete_account', { p_id: a.id })
       selectedIds.delete(a.id)
+      selectedAccounts.delete(a.id)
       toast(`Đã xóa hẳn "${a.identifier}".`, 'ok')
       await broadcastBoardChanged('accounts')
       await loadAll()
@@ -1247,7 +1287,10 @@ loadAll()
       const okCount = results.filter((result) => result.status === 'fulfilled').length
       const failCount = results.length - okCount
       results.forEach((result, index) => {
-        if (result.status === 'fulfilled') selectedIds.delete(ids[index])
+        if (result.status === 'fulfilled') {
+          selectedIds.delete(ids[index])
+          selectedAccounts.delete(ids[index])
+        }
       })
       await broadcastBoardChanged('accounts')
       await loadAll()
@@ -1265,25 +1308,12 @@ loadAll()
 
   function applyFilterAndSort(source, skipRecipient = false) {
     const filtered = source.filter((a) => {
-      if (f.type && a.type !== f.type) return false
-      if (f.state) {
-        if (getEffectiveState(a) !== f.state) return false
-      }
       if (f.assignState && !skipRecipient) {
         if (f.assignState.startsWith('u:')) {
           if (recipientOf(a).id !== f.assignState.slice(2)) return false
         } else if (getAssignedFilterState(a) !== f.assignState) {
           return false
         }
-      }
-      if (f.q) {
-        const recipient = recipientOf(a).name.toLowerCase()
-        const matchId = (a.identifier || '').toLowerCase().includes(f.q)
-        const matchPass = (a.secret_ref || '').toLowerCase().includes(f.q)
-        const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
-        const matchRecipient = recipient.includes(f.q)
-        const matchError = String(a.error_reason || '').toLowerCase().includes(f.q)
-        if (!matchId && !matchPass && !matchTotp && !matchRecipient && !matchError) return false
       }
       if (f.storm) {
         const recs = doneRecordsOf(a)
@@ -1541,7 +1571,10 @@ loadAll()
           try {
             const results = await Promise.allSettled(
               ids.map(async (id) => {
-                if (!rows.some((row) => String(row.id) === String(id))) {
+                const account =
+                  selectedAccounts.get(id) ||
+                  rows.find((row) => String(row.id) === String(id))
+                if (!account) {
                   throw new Error(`Không tìm thấy tài khoản ${id} trong danh sách đã tải.`)
                 }
                 if (Object.keys(rowPatch).length) {
@@ -1569,7 +1602,10 @@ loadAll()
               if (result.status === 'fulfilled') successfulIds.add(ids[index])
               else failedResults.push(result)
             })
-            for (const id of successfulIds) selectedIds.delete(id)
+            for (const id of successfulIds) {
+              selectedIds.delete(id)
+              selectedAccounts.delete(id)
+            }
 
             d.close()
             await broadcastBoardChanged('accounts')
@@ -1720,14 +1756,12 @@ loadAll()
     bulkEditBtn.disabled = actionsDisabled
     bulkDeleteBtn.disabled = actionsDisabled
 
-    const shown = applyFilterAndSort(rows)
+    const pageSlice = applyFilterAndSort(rows)
     renderRecipientSummary(applyFilterAndSort(rows, true))
-    const totalCount = shown.length
-    const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
+    const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
     if (page > totalPages) page = totalPages
-    const startIdx = totalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
-    const endIdx = Math.min(totalCount, page * ACCOUNTS_PER_PAGE)
-    const pageSlice = shown.slice((page - 1) * ACCOUNTS_PER_PAGE, page * ACCOUNTS_PER_PAGE)
+    const startIdx = dbTotalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
+    const endIdx = Math.min(dbTotalCount, startIdx - 1 + rows.length)
 
     const totalDonePage = pageSlice.reduce((s, a) => s + doneRecordsOf(a).length, 0)
     const totalStormPage = pageSlice.reduce(
@@ -1735,7 +1769,7 @@ loadAll()
       0
     )
 
-    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}; tổng kho: ${dbTotalCount}).`
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${dbTotalCount} tài khoản (Trang ${page}/${totalPages}).`
     summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
     pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
     prevPageBtn.disabled = page <= 1
@@ -1748,8 +1782,17 @@ loadAll()
       'aria-label': 'Chọn tất cả acc chỉ định trang này',
       checked: allChecked,
       onchange: (e) => {
-        if (e.target.checked) pageSlice.forEach((a) => selectedIds.add(a.id))
-        else pageSlice.forEach((a) => selectedIds.delete(a.id))
+        if (e.target.checked) {
+          pageSlice.forEach((a) => {
+            selectedIds.add(a.id)
+            selectedAccounts.set(a.id, a)
+          })
+        } else {
+          pageSlice.forEach((a) => {
+            selectedIds.delete(a.id)
+            selectedAccounts.delete(a.id)
+          })
+        }
         renderTable()
       },
     })
@@ -1779,8 +1822,13 @@ loadAll()
               type: 'checkbox',
               checked: selectedIds.has(a.id),
               onchange: (e) => {
-                if (e.target.checked) selectedIds.add(a.id)
-                else selectedIds.delete(a.id)
+                if (e.target.checked) {
+                  selectedIds.add(a.id)
+                  selectedAccounts.set(a.id, a)
+                } else {
+                  selectedIds.delete(a.id)
+                  selectedAccounts.delete(a.id)
+                }
                 renderTable()
               },
             })
@@ -1830,35 +1878,57 @@ loadAll()
   }
 
   async function loadAll() {
+    const seq = ++requestSeq
+    const offset = (page - 1) * ACCOUNTS_PER_PAGE
     try {
       const [accList, memList] = await Promise.all([
         rpcAuthed('admin_list_directed_accounts', {
           p_date: f.date,
-          p_limit: FETCH_LIMIT,
-          p_offset: 0,
+          p_limit: ACCOUNTS_PER_PAGE,
+          p_offset: offset,
+          p_q: f.q || null,
+          p_type: f.type || null,
+          p_state: f.state || null,
         }).catch(() =>
           rpcAuthed('admin_list_directed_accounts', {
-            p_limit: FETCH_LIMIT,
-            p_offset: 0,
+            p_limit: ACCOUNTS_PER_PAGE,
+            p_offset: offset,
+            p_q: f.q || null,
+            p_type: f.type || null,
+            p_state: f.state || null,
           })
         ),
-        rpcAuthed('admin_list_assignable_members').catch(() => []),
+        membersLoaded
+          ? Promise.resolve(members)
+          : rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
-      if (!alive) return
-      const rawAcc = Array.isArray(accList) ? accList : Array.isArray(accList?.items) ? accList.items : []
+      if (!alive || seq !== requestSeq) return
+      const rawAcc = Array.isArray(accList) ? accList : (accList?.items || accList?.rows || [])
       rows = rawAcc
-      const firstTotal = Number(rawAcc?.[0]?.total_count ?? accList?.total_count)
-      dbTotalCount = Number.isFinite(firstTotal) && firstTotal > 0 ? firstTotal : rawAcc.length
+      const rawTotal = Array.isArray(accList)
+        ? rawAcc[0]?.total_count
+        : (accList?.total_count ?? accList?.total)
+      const parsedTotal = Number(rawTotal)
+      dbTotalCount =
+        rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
+          ? parsedTotal
+          : rawAcc.length
+      const maxPage = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
+      if (page > maxPage) {
+        page = maxPage
+        loadAll()
+        return
+      }
       members = Array.isArray(memList) ? memList : []
+      membersLoaded = true
       fillRecipientFilter()
-      const validIds = new Set(rows.map((r) => r.id))
-      for (const id of [...selectedIds]) {
-        if (!validIds.has(id)) selectedIds.delete(id)
+      for (const row of rows) {
+        if (selectedIds.has(row.id)) selectedAccounts.set(row.id, row)
       }
       memberCombobox.refresh()
       renderTable()
     } catch (err) {
-      if (alive) toast(err.message, 'err')
+      if (alive && seq === requestSeq) toast(err.message, 'err')
     }
   }
 

@@ -11,7 +11,6 @@ import { tag, typeBadge } from '../badges.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
-const FETCH_LIMIT = 2000
 
 function normalizeTotpSecret(input) {
   const raw = String(input || '').trim()
@@ -249,9 +248,11 @@ export function renderAccountsTab(el, user) {
   let searchTimer = null
 
   const selectedIds = new Set()
+  const selectedAccounts = new Map()
   const deletingIds = new Set()
   const movingIds = new Set()
   let bulkEditBusy = false
+  let requestSeq = 0
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
   // Thanh ngày + Xuất CSV
@@ -277,60 +278,96 @@ export function renderAccountsTab(el, user) {
     },
   })
 
-  function exportAccountsCsv() {
-    const shown = applyFilterAndSort(rows)
-    if (!shown.length) {
-      return toast('Không có dữ liệu tài khoản để xuất CSV.', 'err')
+  async function exportAccountsCsv(button) {
+    button.disabled = true
+    try {
+      const exportLimit = 1000
+      const allRows = []
+      let total = null
+      let offset = 0
+
+      while (total == null || offset < total) {
+        const res = await rpcAuthed('admin_list_accounts', {
+          p_date: f.date,
+          p_limit: exportLimit,
+          p_offset: offset,
+          p_q: f.q || null,
+          p_type: f.type || null,
+          p_state: f.state || null,
+        })
+        const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+        const rawTotal = Array.isArray(res)
+          ? list[0]?.total_count
+          : (res?.total_count ?? res?.total)
+        const parsedTotal = Number(rawTotal)
+        if (rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0) {
+          total = parsedTotal
+        } else if (list.length < exportLimit) {
+          total = offset + list.length
+        }
+
+        allRows.push(...list.filter((account) => !account.isassigned))
+        offset += exportLimit
+      }
+
+      const shown = applyClientStormAndSort(allRows)
+      if (!shown.length) {
+        return toast('Không có dữ liệu tài khoản để xuất CSV.', 'err')
+      }
+      const headers = [
+        'Ngày',
+        'Loại',
+        'Tài khoản',
+        'Mật khẩu',
+        'Key 2FA',
+        'Trạng thái',
+        'Lượt Done ngày',
+      ]
+      const lines = [headers.map(csvCell).join(',')]
+      for (const a of shown) {
+        const doneCount = doneRecordsOf(a).length
+        const effState = getEffectiveState(a)
+        const holder = getHolderName(a)
+        const cdSec = getCooldownRemainingSec(a)
+        const stateText =
+          String(a?.status || '').toLowerCase() === 'locked'
+            ? `Tạm khóa (báo bởi ${lockInfo(a).by || '—'})`
+            : effState === 'assigned'
+              ? `Đang làm: ${holder}`
+              : effState === 'cooldown'
+                ? `Cooldown (${cdSec}s)`
+                : effState === 'off'
+                  ? STATES.off || 'Tắt / Lỗi'
+                  : STATES.free || 'Sẵn sàng'
+        lines.push(
+          [
+            fullDateLabel(f.date),
+            TYPES[a.type] || a.type || '',
+            a.identifier || '',
+            a.secret_ref || '',
+            normalizeTotpSecret(a.totp_secret || ''),
+            stateText,
+            doneCount,
+          ]
+            .map(csvCell)
+            .join(',')
+        )
+      }
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `kho_tai_khoan_${f.date}.csv`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      toast(`Đã xuất CSV (${shown.length} tài khoản).`, 'ok')
+    } catch (err) {
+      toast(err.message, 'err')
+    } finally {
+      button.disabled = false
     }
-    const headers = [
-      'Ngày',
-      'Loại',
-      'Tài khoản',
-      'Mật khẩu',
-      'Key 2FA',
-      'Trạng thái',
-      'Lượt Done ngày',
-    ]
-    const lines = [headers.map(csvCell).join(',')]
-    for (const a of shown) {
-      const doneCount = doneRecordsOf(a).length
-      const effState = getEffectiveState(a)
-      const holder = getHolderName(a)
-      const cdSec = getCooldownRemainingSec(a)
-      const stateText =
-  String(a?.status || '').toLowerCase() === 'locked'
-    ? `Tạm khóa (báo bởi ${lockInfo(a).by || '—'})`
-    : effState === 'assigned'
-    ? `Đang làm: ${holder}`
-    : effState === 'cooldown'
-    ? `Cooldown (${cdSec}s)`
-    : effState === 'off'
-    ? STATES.off || 'Tắt / Lỗi'
-    : STATES.free || 'Sẵn sàng'
-      lines.push(
-        [
-          fullDateLabel(f.date),
-          TYPES[a.type] || a.type || '',
-          a.identifier || '',
-          a.secret_ref || '',
-          normalizeTotpSecret(a.totp_secret || ''),
-          stateText,
-          doneCount,
-        ]
-          .map(csvCell)
-          .join(',')
-      )
-    }
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `kho_tai_khoan_${f.date}.csv`
-    document.body.append(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    toast(`Đã xuất CSV (${shown.length} tài khoản).`, 'ok')
   }
 
   function renderDateBar() {
@@ -365,7 +402,7 @@ export function renderAccountsTab(el, user) {
           type: 'button',
           class: 'btn btn-primary btn-sm',
           style: 'white-space:nowrap;',
-          onclick: exportAccountsCsv,
+          onclick: (event) => exportAccountsCsv(event.currentTarget),
         },
         'Xuất CSV'
       )
@@ -383,8 +420,8 @@ export function renderAccountsTab(el, user) {
       page = 1
       clearTimeout(searchTimer)
       searchTimer = setTimeout(() => {
-        if (alive) renderTable()
-      }, 200)
+        if (alive) loadAll()
+      }, 250)
     },
   })
 
@@ -396,7 +433,7 @@ export function renderAccountsTab(el, user) {
       onchange: () => {
         f.type = type.value
         page = 1
-        renderTable()
+        loadAll()
       },
     },
     h('option', { value: '' }, 'Mọi loại'),
@@ -411,7 +448,7 @@ export function renderAccountsTab(el, user) {
       onchange: () => {
         f.state = stateSel.value
         page = 1
-        renderTable()
+        loadAll()
       },
     },
     h('option', { value: '' }, 'Mọi trạng thái'),
@@ -529,7 +566,7 @@ export function renderAccountsTab(el, user) {
       onclick: () => {
         if (page <= 1) return
         page -= 1
-        renderTable()
+        loadAll()
       },
     },
     '« Trang trước'
@@ -541,10 +578,10 @@ export function renderAccountsTab(el, user) {
       type: 'button',
       class: 'btn btn-ghost btn-sm',
       onclick: () => {
-        const totalPages = Math.max(1, Math.ceil(applyFilterAndSort(rows).length / ACCOUNTS_PER_PAGE))
+        const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
         if (page >= totalPages) return
         page += 1
-        renderTable()
+        loadAll()
       },
     },
     'Trang sau »'
@@ -795,7 +832,9 @@ export function renderAccountsTab(el, user) {
         control
       )
 
-    const targetAccounts = ids.map((id) => rows.find((row) => String(row.id) === String(id)))
+    const targetAccounts = ids.map(
+      (id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id))
+    )
     if (targetAccounts.some((account) => !account)) {
       return toast('Không tìm thấy dữ liệu của một hoặc nhiều tài khoản đã chọn.', 'err')
     }
@@ -839,6 +878,17 @@ export function renderAccountsTab(el, user) {
                 })
               )
             )
+            results.forEach((result, index) => {
+              if (result.status !== 'fulfilled') return
+              const account = targetAccounts[index]
+              selectedAccounts.set(account.id, {
+                ...account,
+                type: editType ? typeSel.value : account.type,
+                status: editStatus ? statusSel.value : (account.status ?? 'available'),
+                cooldown_hours: editHours ? hoursValue : (account.cooldown_hours ?? defaultHours),
+                totp_secret: editTotp ? cleanTotp : account.totp_secret,
+              })
+            })
             const failed = results.filter((result) => result.status === 'rejected')
             d.close()
             await broadcastBoardChanged('accounts')
@@ -943,6 +993,7 @@ export function renderAccountsTab(el, user) {
         p_admin_code: user?.code || null,
       })
       selectedIds.delete(a.id)
+      selectedAccounts.delete(a.id)
       rows = rows.filter((item) => item.id !== a.id)
       renderTable()
       toast(`Đã chuyển "${a.identifier}" qua Kho Acc Chỉ Định (giữ nguyên cooldown & tiến độ).`, 'ok')
@@ -967,6 +1018,7 @@ export function renderAccountsTab(el, user) {
       })
       const idSet = new Set(ids)
       selectedIds.clear()
+      selectedAccounts.clear()
       rows = rows.filter((item) => !idSet.has(item.id))
       renderTable()
       toast(`Đã chuyển ${ids.length} tài khoản qua Kho Acc Chỉ Định.`, 'ok')
@@ -991,6 +1043,7 @@ export function renderAccountsTab(el, user) {
     try {
       await rpcAuthed('admin_delete_account', { p_id: a.id })
       selectedIds.delete(a.id)
+      selectedAccounts.delete(a.id)
       rows = rows.filter((item) => item.id !== a.id)
       toast(`Đã xóa hẳn "${a.identifier}".`, 'ok')
       await broadcastBoardChanged('accounts')
@@ -1026,6 +1079,7 @@ export function renderAccountsTab(el, user) {
 results.forEach((r, i) => {
   if (r.status === 'fulfilled') {
     selectedIds.delete(ids[i])
+    selectedAccounts.delete(ids[i])
     okCount++
   } else {
     failCount++
@@ -1042,38 +1096,26 @@ results.forEach((r, i) => {
     }
   }
 
-  function applyFilterAndSort(source) {
-    const filtered = source.filter((a) => {
-      if (a.isassigned) return false
-      if (f.type && a.type !== f.type) return false
-      if (f.state) {
-        if (getEffectiveState(a) !== f.state) return false
-      }
-      if (f.q) {
-        const holder = getHolderName(a).toLowerCase()
-        const matchId = (a.identifier || '').toLowerCase().includes(f.q)
-        const matchPass = (a.secret_ref || '').toLowerCase().includes(f.q)
-        const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
-        const matchHolder = holder.includes(f.q)
-        if (!matchId && !matchPass && !matchTotp && !matchHolder) return false
-      }
-      if (f.storm) {
+  function applyClientStormAndSort(source) {
+    let list = [...source]
+    if (f.storm) {
+      list = list.filter((a) => {
         const recs = doneRecordsOf(a)
         const hasStorm = recs.some((r) => (Number(r.storm_multiplier) || 1) > 1)
-        if (f.storm === 'any_storm' && !hasStorm) return false
-        if (f.storm === 'normal_only' && (hasStorm || !recs.length)) return false
-      }
-      return true
-    })
+        if (f.storm === 'any_storm') return hasStorm
+        if (f.storm === 'normal_only') return !hasStorm && recs.length > 0
+        return true
+      })
+    }
 
-    if (f.sort === 'storm_desc') return [...filtered].sort((a, b) => maxStormMultiplier(b) - maxStormMultiplier(a))
-    if (f.sort === 'done_desc') return [...filtered].sort((a, b) => doneRecordsOf(b).length - doneRecordsOf(a).length)
+    if (f.sort === 'storm_desc') return list.sort((a, b) => maxStormMultiplier(b) - maxStormMultiplier(a))
+    if (f.sort === 'done_desc') return list.sort((a, b) => doneRecordsOf(b).length - doneRecordsOf(a).length)
     if (f.sort === 'cooldown_asc') {
-      return [...filtered].sort(
+      return list.sort(
         (a, b) => (getCooldownRemainingSec(a) || Number.MAX_SAFE_INTEGER) - (getCooldownRemainingSec(b) || Number.MAX_SAFE_INTEGER)
       )
     }
-    return filtered
+    return list
   }
 
   function totpKeyCell(a) {
@@ -1259,13 +1301,11 @@ results.forEach((r, i) => {
     bulkEditBtn.disabled = bulkActionsDisabled
     bulkDeleteBtn.disabled = bulkActionsDisabled
 
-    const shown = applyFilterAndSort(rows)
-    const totalCount = shown.length
-    const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
+    const pageSlice = applyClientStormAndSort(rows)
+    const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
     if (page > totalPages) page = totalPages
-    const startIdx = totalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
-    const endIdx = Math.min(totalCount, page * ACCOUNTS_PER_PAGE)
-    const pageSlice = shown.slice((page - 1) * ACCOUNTS_PER_PAGE, page * ACCOUNTS_PER_PAGE)
+    const startIdx = dbTotalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
+    const endIdx = Math.min(dbTotalCount, startIdx - 1 + pageSlice.length)
 
     const totalDonePage = pageSlice.reduce((s, a) => s + doneRecordsOf(a).length, 0)
     const totalStormPage = pageSlice.reduce(
@@ -1273,7 +1313,7 @@ results.forEach((r, i) => {
       0
     )
 
-    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}; tổng kho: ${dbTotalCount}).`
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${dbTotalCount} tài khoản (Trang ${page}/${totalPages}).`
     summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
     pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
     prevPageBtn.disabled = page <= 1
@@ -1287,8 +1327,17 @@ results.forEach((r, i) => {
       checked: allChecked,
       disabled: bulkEditBusy,
       onchange: (e) => {
-        if (e.target.checked) pageSlice.forEach((a) => selectedIds.add(a.id))
-        else pageSlice.forEach((a) => selectedIds.delete(a.id))
+        if (e.target.checked) {
+          pageSlice.forEach((a) => {
+            selectedIds.add(a.id)
+            selectedAccounts.set(a.id, a)
+          })
+        } else {
+          pageSlice.forEach((a) => {
+            selectedIds.delete(a.id)
+            selectedAccounts.delete(a.id)
+          })
+        }
         renderTable()
       },
     })
@@ -1319,8 +1368,13 @@ results.forEach((r, i) => {
               checked: selectedIds.has(a.id),
               disabled: bulkEditBusy,
               onchange: (e) => {
-                if (e.target.checked) selectedIds.add(a.id)
-                else selectedIds.delete(a.id)
+                if (e.target.checked) {
+                  selectedIds.add(a.id)
+                  selectedAccounts.set(a.id, a)
+                } else {
+                  selectedIds.delete(a.id)
+                  selectedAccounts.delete(a.id)
+                }
                 renderTable()
               },
             })
@@ -1372,19 +1426,19 @@ results.forEach((r, i) => {
   }
 
   async function loadAll() {
+    const seq = ++requestSeq
+    const offset = (page - 1) * ACCOUNTS_PER_PAGE
     try {
       const res = await rpcAuthed('admin_list_accounts', {
         p_date: f.date,
-        p_limit: FETCH_LIMIT,
-        p_offset: 0,
-      }).catch(() =>
-        rpcAuthed('admin_list_accounts', {
-          p_limit: FETCH_LIMIT,
-          p_offset: 0,
-        })
-      )
-      if (!alive) return
-      const list = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : []
+        p_limit: ACCOUNTS_PER_PAGE,
+        p_offset: offset,
+        p_q: f.q || null,
+        p_type: f.type || null,
+        p_state: f.state || null,
+      })
+      if (!alive || seq !== requestSeq) return
+      const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
       const rawTotal = Array.isArray(res)
         ? list[0]?.total_count
         : (res?.total_count ?? res?.total)
@@ -1393,14 +1447,16 @@ results.forEach((r, i) => {
         rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
           ? parsedTotal
           : list.length
-      rows = list.filter((a) => !a.isassigned)
-      const validIds = new Set(rows.map((r) => r.id))
-      for (const id of [...selectedIds]) {
-        if (!validIds.has(id)) selectedIds.delete(id)
+      const maxPage = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
+      if (page > maxPage) {
+        page = maxPage
+        loadAll()
+        return
       }
+      rows = list.filter((a) => !a.isassigned)
       renderTable()
     } catch (err) {
-      if (alive) toast(err.message, 'err')
+      if (alive && seq === requestSeq) toast(err.message, 'err')
     }
   }
 
