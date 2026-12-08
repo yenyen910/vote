@@ -11,6 +11,7 @@ import { tag, typeBadge } from '../badges.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
+const FETCH_LIMIT = 2000
 
 function normalizeTotpSecret(input) {
   const raw = String(input || '').trim()
@@ -119,10 +120,7 @@ function getEffectiveState(a) {
 }
 
 function getAssignedFilterState(a) {
-  if (a?.assigned_to_user_id || a?.assigned_id || a?.isassigned === true) {
-    return 'assigned'
-  }
-  return 'unassigned'
+  return Boolean(a?.assigned_to_user_id || a?.assigned_id) ? 'assigned' : 'unassigned'
 }
 
 function csvCell(val) {
@@ -444,6 +442,7 @@ export function renderDirectedAccountsTab(el, user) {
   let rows = []
   let members = []
   let page = 1
+  let dbTotalCount = 0
   let defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
   let searchTimer = null
@@ -719,6 +718,16 @@ loadAll()
     'Giao acc đã chọn'
   )
 
+  const bulkEditBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: openBulkEditDialog,
+    },
+    'Sửa đã chọn'
+  )
+
   const bulkDeleteBtn = h(
     'button',
     {
@@ -738,7 +747,15 @@ loadAll()
       style:
         'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
     },
-    h('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, selectionLabel, memberCombobox.element, assignBtn, bulkDeleteBtn),
+    h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+      selectionLabel,
+      memberCombobox.element,
+      assignBtn,
+      bulkEditBtn,
+      bulkDeleteBtn
+    ),
     h('span', { class: 'muted', style: 'font-size:12px;' }, 'Giao hoặc đổi người nhận cho bất kỳ tài khoản nào')
   )
 
@@ -779,7 +796,7 @@ loadAll()
       type: 'button',
       class: 'btn btn-ghost btn-sm',
       onclick: () => {
-        const totalPages = Math.max(1, Math.ceil(rows.length / ACCOUNTS_PER_PAGE))
+        const totalPages = Math.max(1, Math.ceil(applyFilterAndSort(rows).length / ACCOUNTS_PER_PAGE))
         if (page >= totalPages) return
         page += 1
         renderTable()
@@ -1158,7 +1175,8 @@ loadAll()
     if (!ids.length) return toast('Hãy chọn ít nhất 1 acc chỉ định.', 'err')
     if (!targetUserId) return toast('Hãy gõ và chọn người nhận.', 'err')
 
-    assignBtn.disabled = true
+    bulkBusy = true
+    renderTable()
     try {
       await rpcAuthed('admin_assign_directed_accounts', {
         p_account_ids: ids,
@@ -1173,7 +1191,8 @@ loadAll()
     } catch (err) {
       toast(err.message, 'err')
     } finally {
-      assignBtn.disabled = false
+      bulkBusy = false
+      if (alive) renderTable()
     }
   }
 
@@ -1384,6 +1403,205 @@ loadAll()
     d.el.addEventListener('close', () => combobox.destroy(), { once: true })
   }
 
+  function openBulkEditDialog() {
+    const ids = [...selectedIds]
+    if (!ids.length) return toast('Hãy chọn ít nhất 1 acc để sửa.', 'err')
+
+    const keepType = h('input', { type: 'checkbox', checked: true })
+    const typeSel = h(
+      'select',
+      { class: 'input' },
+      ...Object.entries(TYPES).map(([value, label]) => h('option', { value }, label)),
+    )
+    const keepStatus = h('input', { type: 'checkbox', checked: true })
+    const statusSel = h(
+      'select',
+      { class: 'input' },
+      ...Object.entries(ACCOUNT_STATUS).map(([value, label]) => h('option', { value }, label)),
+    )
+    const keepCooldown = h('input', { type: 'checkbox', checked: true })
+    const cooldownInput = h('input', {
+      class: 'input',
+      type: 'number',
+      min: 0,
+      value: String(defaultHours),
+    })
+    const keepTotp = h('input', { type: 'checkbox', checked: true })
+    const totpInput = h('input', {
+      class: 'input',
+      type: 'text',
+      autocomplete: 'off',
+      placeholder: 'Để trống để xóa key 2FA',
+    })
+    const keepRecipient = h('input', { type: 'checkbox', checked: true })
+    const assigneeCombobox = createMemberCombobox({
+      getMembers: () => members,
+      formatLabel: formatMemberLabel,
+      placeholder: 'Gõ tên / mã để giao cho người nhận…',
+      widthStyle: 'flex:1;min-width:220px;',
+    })
+    let unassignRequested = false
+    const unassignBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm',
+        onclick: () => {
+          unassignRequested = !unassignRequested
+          keepRecipient.checked = false
+          assigneeCombobox.setValue('')
+          unassignBtn.textContent = unassignRequested ? 'Hủy bỏ giao' : 'Bỏ giao'
+        },
+      },
+      'Bỏ giao',
+    )
+    const recipientControls = h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+      assigneeCombobox.element,
+      unassignBtn,
+    )
+
+    const makeField = (label, keepInput, control) =>
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;' },
+        h(
+          'label',
+          { style: 'display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;' },
+          keepInput,
+          `Giữ nguyên ${label}`,
+        ),
+        control,
+      )
+
+    const keepableFields = [
+      [keepType, typeSel],
+      [keepStatus, statusSel],
+      [keepCooldown, cooldownInput],
+      [keepTotp, totpInput],
+    ]
+    for (const [keepInput, control] of keepableFields) {
+      control.disabled = true
+      keepInput.onchange = () => {
+        control.disabled = keepInput.checked
+      }
+    }
+    const syncRecipientDisabled = () => {
+      const disabled = keepRecipient.checked
+      recipientControls.style.opacity = disabled ? '0.55' : ''
+      recipientControls.style.pointerEvents = disabled ? 'none' : ''
+    }
+    keepRecipient.onchange = syncRecipientDisabled
+    syncRecipientDisabled()
+
+    const saveBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-primary',
+        onclick: async () => {
+          const updateType = !keepType.checked
+          const updateStatus = !keepStatus.checked
+          const updateCooldown = !keepCooldown.checked
+          const updateTotp = !keepTotp.checked
+          const updateRecipient = !keepRecipient.checked
+          const targetUserId = updateRecipient ? assigneeCombobox.getValue() : ''
+
+          if (!updateType && !updateStatus && !updateCooldown && !updateTotp && !updateRecipient) {
+            return toast('Bỏ chọn "Giữ nguyên" ở ít nhất một trường để cập nhật.', 'err')
+          }
+          if (updateCooldown && (!Number.isFinite(Number(cooldownInput.value)) || Number(cooldownInput.value) < 0)) {
+            return toast('Chu kỳ cooldown phải là số >= 0.', 'err')
+          }
+          if (updateRecipient && !targetUserId && !unassignRequested) {
+            return toast('Hãy chọn người nhận hoặc bấm "Bỏ giao".', 'err')
+          }
+
+          const rowPatch = {}
+          if (updateType) rowPatch.type = typeSel.value
+          if (updateStatus) rowPatch.status = statusSel.value
+          if (updateCooldown) rowPatch.cooldown_hours = String(cooldownInput.value)
+          if (updateTotp) rowPatch.totp_secret = normalizeTotpSecret(totpInput.value) || null
+
+          bulkBusy = true
+          saveBtn.disabled = true
+          renderTable()
+          try {
+            const results = await Promise.allSettled(
+              ids.map(async (id) => {
+                if (!rows.some((row) => String(row.id) === String(id))) {
+                  throw new Error(`Không tìm thấy tài khoản ${id} trong danh sách đã tải.`)
+                }
+                if (Object.keys(rowPatch).length) {
+                  await rpcAuthed('admin_update_account', { p_id: id, p_row: rowPatch })
+                }
+                if (updateRecipient) {
+                  if (targetUserId) {
+                    await rpcAuthed('admin_assign_directed_accounts', {
+                      p_account_ids: [id],
+                      p_target_user_id: targetUserId,
+                      p_admin_code: user?.code || null,
+                    })
+                  } else {
+                    await rpcAuthed('admin_unassign_directed_account', {
+                      p_account_id: id,
+                      p_admin_code: user?.code || null,
+                    })
+                  }
+                }
+              }),
+            )
+            const successfulIds = new Set()
+            const failedResults = []
+            results.forEach((result, index) => {
+              if (result.status === 'fulfilled') successfulIds.add(ids[index])
+              else failedResults.push(result)
+            })
+            for (const id of successfulIds) selectedIds.delete(id)
+
+            d.close()
+            await broadcastBoardChanged('accounts')
+            await loadAll()
+            const failedNote = failedResults.length
+              ? ` (${failedResults.length} lỗi${failedResults[0].reason?.message ? `: ${failedResults[0].reason.message}` : ''})`
+              : ''
+            toast(
+              `Đã cập nhật ${successfulIds.size}/${ids.length} tài khoản${failedNote}.`,
+              failedResults.length ? 'err' : 'ok',
+            )
+          } catch (err) {
+            toast(err.message, 'err')
+          } finally {
+            bulkBusy = false
+            saveBtn.disabled = false
+            if (alive) renderTable()
+          }
+        },
+      },
+      'Cập nhật',
+    )
+    const cancelBtn = h(
+      'button',
+      { type: 'button', class: 'btn btn-ghost', onclick: () => d.close() },
+      'Hủy',
+    )
+    const d = openDialog(
+      `Sửa ${ids.length} tài khoản đã chọn`,
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:10px;' },
+        makeField('loại tài khoản', keepType, typeSel),
+        makeField('trạng thái', keepStatus, statusSel),
+        makeField('chu kỳ cooldown (giờ)', keepCooldown, cooldownInput),
+        makeField('Key 2FA', keepTotp, totpInput),
+        makeField('người được giao', keepRecipient, recipientControls),
+      ),
+      [cancelBtn, saveBtn],
+    )
+    d.el.addEventListener('close', () => assigneeCombobox.destroy(), { once: true })
+  }
+
   function renderRecipientSummary(list) {
     const groups = new Map()
     for (const account of list) {
@@ -1486,9 +1704,10 @@ loadAll()
 
   function renderTable() {
     selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
-    bulkDeleteBtn.disabled =
-  bulkBusy ||
-  selectedIds.size === 0
+    const actionsDisabled = bulkBusy || selectedIds.size === 0
+    assignBtn.disabled = actionsDisabled
+    bulkEditBtn.disabled = actionsDisabled
+    bulkDeleteBtn.disabled = actionsDisabled
 
     const shown = applyFilterAndSort(rows)
     renderRecipientSummary(applyFilterAndSort(rows, true))
@@ -1505,7 +1724,7 @@ loadAll()
       0
     )
 
-    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}).`
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${totalCount} tài khoản (Trang ${page}/${totalPages}; tổng kho: ${dbTotalCount}).`
     summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
     pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
     prevPageBtn.disabled = page <= 1
@@ -1602,19 +1821,23 @@ loadAll()
   async function loadAll() {
     try {
       const [accList, memList] = await Promise.all([
-        rpcAuthed(
-  'admin_list_directed_accounts',
-  { p_date: f.date }
-).catch(() =>
-  rpcAuthed(
-    'admin_list_directed_accounts'
-  )
-),
+        rpcAuthed('admin_list_directed_accounts', {
+          p_date: f.date,
+          p_limit: FETCH_LIMIT,
+          p_offset: 0,
+        }).catch(() =>
+          rpcAuthed('admin_list_directed_accounts', {
+            p_limit: FETCH_LIMIT,
+            p_offset: 0,
+          })
+        ),
         rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
       if (!alive) return
       const rawAcc = Array.isArray(accList) ? accList : Array.isArray(accList?.items) ? accList.items : []
       rows = rawAcc
+      const firstTotal = Number(rawAcc?.[0]?.total_count ?? accList?.total_count)
+      dbTotalCount = Number.isFinite(firstTotal) && firstTotal > 0 ? firstTotal : rawAcc.length
       members = Array.isArray(memList) ? memList : []
       fillRecipientFilter()
       const validIds = new Set(rows.map((r) => r.id))

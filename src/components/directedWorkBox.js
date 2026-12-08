@@ -213,9 +213,12 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       const key = String(acc.assignment_id || acc.id)
       const cdSec = Number(acc.cooldown_remaining_sec) || 0
       const isAvail = acc.directed_state === 'available' && cdSec <= 0
+      const cdText = !isAvail && cdSec > 0 ? formatSec(cdSec) : ''
 
       const cardEl = accountCard(acc, {
-        busy: busy.has(key) || !isAvail,
+        busy: busy.has(key),
+        disableDone: !isAvail,
+        cooldownText: cdText,
         collapse2fa: default2faCollapsed,
         totpCollapsed: default2faCollapsed,
         onDone: (_id, totpSecret) => handleDone(acc, totpSecret),

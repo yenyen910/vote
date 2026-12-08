@@ -29,7 +29,10 @@ function copyBtn(value, what) {
 }
 
 // Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, cá nhân đang đếm ngược + 2FA TOTP
-export function accountCard(item, { busy, onDone, onReportError, onDelete, cooldownText }) {
+export function accountCard(
+  item,
+  { busy, disableDone = false, onDone, onReportError, onDelete, cooldownText },
+) {
   const isAlias = item.type === 'alias'
   const badge = item.type
     ? (isAlias ? h('span', { class: 'badge' }, 'Cá nhân') : typeBadge(item.type))
@@ -322,12 +325,12 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
 
   const actions = [
     h('button', {
-      class: `btn ${isCooling ? 'btn-ghost' : 'btn-primary'} acc-done`,
+      class: `btn ${isCooling || disableDone ? 'btn-ghost' : 'btn-primary'} acc-done`,
       type: 'button',
-      disabled: busy || isCooling,
+      disabled: busy || isCooling || disableDone,
       style: `${baseBtnStyle}flex:1;`,
       onclick: async () => {
-        if (isCooling) return
+        if (isCooling || disableDone) return
         try {
           await onDone(item.id, getValidSecretToSave())
           stopOtpTimer()

@@ -240,6 +240,7 @@ export function renderAccountsTab(el, user) {
   const selectedIds = new Set()
   const deletingIds = new Set()
   const movingIds = new Set()
+  let bulkEditBusy = false
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
   // Thanh ngày + Xuất CSV
@@ -455,6 +456,16 @@ export function renderAccountsTab(el, user) {
     'Chuyển qua Kho Chỉ Định ->'
   )
 
+  const bulkEditBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-outline btn-sm',
+      onclick: openBulkEditDialog,
+    },
+    'Sửa đã chọn'
+  )
+
   const bulkDeleteBtn = h(
     'button',
     {
@@ -474,7 +485,14 @@ export function renderAccountsTab(el, user) {
       style:
         'display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
     },
-    h('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' }, selectionLabel, bulkMoveBtn, bulkDeleteBtn),
+    h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+      selectionLabel,
+      bulkMoveBtn,
+      bulkEditBtn,
+      bulkDeleteBtn
+    ),
     h('span', { class: 'muted', style: 'font-size:12px;' }, 'Chuyển sang Kho Chỉ Định sẽ giữ nguyên cooldown & tiến độ cũ')
   )
 
@@ -512,7 +530,7 @@ export function renderAccountsTab(el, user) {
       type: 'button',
       class: 'btn btn-ghost btn-sm',
       onclick: () => {
-        const totalPages = Math.max(1, Math.ceil(rows.length / ACCOUNTS_PER_PAGE))
+        const totalPages = Math.max(1, Math.ceil(applyFilterAndSort(rows).length / ACCOUNTS_PER_PAGE))
         if (page >= totalPages) return
         page += 1
         renderTable()
@@ -703,6 +721,152 @@ export function renderAccountsTab(el, user) {
         )
       ),
       [saveBtn]
+    )
+  }
+
+  function openBulkEditDialog() {
+    const ids = [...selectedIds]
+    if (!ids.length) return toast('Hãy chọn ít nhất 1 tài khoản để sửa hàng loạt.', 'err')
+
+    const keepType = h('input', { type: 'checkbox', checked: true })
+    const typeSel = h(
+      'select',
+      { class: 'input', disabled: true },
+      ...Object.entries(TYPES).map(([value, label]) => h('option', { value }, label))
+    )
+    keepType.onchange = () => {
+      typeSel.disabled = keepType.checked
+    }
+
+    const keepStatus = h('input', { type: 'checkbox', checked: true })
+    const statusSel = h(
+      'select',
+      { class: 'input', disabled: true },
+      ...Object.entries(ACCOUNT_STATUS).map(([value, label]) => h('option', { value }, label))
+    )
+    keepStatus.onchange = () => {
+      statusSel.disabled = keepStatus.checked
+    }
+
+    const keepHours = h('input', { type: 'checkbox', checked: true })
+    const hoursInput = h('input', {
+      class: 'input',
+      type: 'number',
+      min: 0,
+      value: String(defaultHours),
+      disabled: true,
+    })
+    keepHours.onchange = () => {
+      hoursInput.disabled = keepHours.checked
+    }
+
+    const keepTotp = h('input', { type: 'checkbox', checked: true })
+    const totpInput = h('input', {
+      class: 'input',
+      style: 'font-family:monospace;',
+      placeholder: 'Nhập Key 2FA mới hoặc để trống để xóa key',
+      disabled: true,
+    })
+    keepTotp.onchange = () => {
+      totpInput.disabled = keepTotp.checked
+    }
+
+    const rowWithKeep = (keepCheckbox, label, control) =>
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:6px;' },
+        h(
+          'label',
+          { style: 'display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;' },
+          keepCheckbox,
+          label
+        ),
+        control
+      )
+
+    const targetAccounts = ids.map((id) => rows.find((row) => String(row.id) === String(id)))
+    if (targetAccounts.some((account) => !account)) {
+      return toast('Không tìm thấy dữ liệu của một hoặc nhiều tài khoản đã chọn.', 'err')
+    }
+
+    const confirmBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-primary',
+        onclick: async () => {
+          const editType = !keepType.checked
+          const editStatus = !keepStatus.checked
+          const editHours = !keepHours.checked
+          const editTotp = !keepTotp.checked
+
+          if (!editType && !editStatus && !editHours && !editTotp) {
+            return toast('Hãy bỏ chọn "Giữ nguyên" ở ít nhất 1 trường để cập nhật.', 'err')
+          }
+
+          const hoursValue = Number(hoursInput.value)
+          if (editHours && (!Number.isFinite(hoursValue) || hoursValue < 0)) {
+            return toast('Chu kỳ cooldown không hợp lệ.', 'err')
+          }
+
+          const cleanTotp = editTotp ? normalizeTotpSecret(totpInput.value) || null : null
+          bulkEditBusy = true
+          confirmBtn.disabled = true
+          renderTable()
+
+          try {
+            const results = await Promise.allSettled(
+              targetAccounts.map((account) =>
+                rpcAuthed('admin_update_account', {
+                  p_id: account.id,
+                  p_type: editType ? typeSel.value : account.type,
+                  p_identifier: account.identifier,
+                  p_secret_ref: account.secret_ref || null,
+                  p_totp_secret: editTotp ? cleanTotp : normalizeTotpSecret(account.totp_secret) || null,
+                  p_status: editStatus ? statusSel.value : (account.status ?? 'available'),
+                  p_cooldown_hours: Number(editHours ? hoursValue : (account.cooldown_hours ?? defaultHours)),
+                })
+              )
+            )
+            const failed = results.filter((result) => result.status === 'rejected')
+            d.close()
+            await broadcastBoardChanged('accounts')
+            await loadAll()
+
+            const firstError = failed[0]?.reason?.message
+            toast(
+              failed.length
+                ? `Đã cập nhật ${targetAccounts.length - failed.length}/${targetAccounts.length} tài khoản (${failed.length} lỗi${firstError ? `: ${firstError}` : ''}).`
+                : `Đã cập nhật ${targetAccounts.length} tài khoản.`,
+              failed.length ? 'err' : 'ok'
+            )
+          } catch (err) {
+            toast(err.message, 'err')
+          } finally {
+            bulkEditBusy = false
+            if (alive) renderTable()
+          }
+        },
+      },
+      'Áp dụng cho acc đã chọn'
+    )
+
+    const cancelBtn = h(
+      'button',
+      { type: 'button', class: 'btn btn-ghost', onclick: () => d.close() },
+      'Hủy'
+    )
+    const d = openDialog(
+      `Sửa hàng loạt (${ids.length} tài khoản)`,
+      h(
+        'div',
+        { class: 'form' },
+        field('Loại tài khoản', rowWithKeep(keepType, 'Giữ nguyên loại hiện tại', typeSel)),
+        field('Trạng thái', rowWithKeep(keepStatus, 'Giữ nguyên trạng thái hiện tại', statusSel)),
+        field('Chu kỳ cooldown (giờ)', rowWithKeep(keepHours, 'Giữ nguyên cooldown hiện tại', hoursInput)),
+        field('Key 2FA (Secret TOTP)', rowWithKeep(keepTotp, 'Giữ nguyên Key 2FA hiện tại', totpInput))
+      ),
+      [cancelBtn, confirmBtn]
     )
   }
 
@@ -1072,6 +1236,10 @@ results.forEach((r, i) => {
   function renderTable() {
     bulkBar.style.display = selectedIds.size > 0 ? 'flex' : 'none'
     selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
+    const bulkActionsDisabled = bulkEditBusy || selectedIds.size === 0
+    bulkMoveBtn.disabled = bulkActionsDisabled
+    bulkEditBtn.disabled = bulkActionsDisabled
+    bulkDeleteBtn.disabled = bulkActionsDisabled
 
     const shown = applyFilterAndSort(rows)
     const totalCount = shown.length
@@ -1099,6 +1267,7 @@ results.forEach((r, i) => {
       type: 'checkbox',
       'aria-label': 'Chọn tất cả tài khoản trang này',
       checked: allChecked,
+      disabled: bulkEditBusy,
       onchange: (e) => {
         if (e.target.checked) pageSlice.forEach((a) => selectedIds.add(a.id))
         else pageSlice.forEach((a) => selectedIds.delete(a.id))
@@ -1130,6 +1299,7 @@ results.forEach((r, i) => {
             const rowCb = h('input', {
               type: 'checkbox',
               checked: selectedIds.has(a.id),
+              disabled: bulkEditBusy,
               onchange: (e) => {
                 if (e.target.checked) selectedIds.add(a.id)
                 else selectedIds.delete(a.id)

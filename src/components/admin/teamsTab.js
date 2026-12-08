@@ -32,6 +32,7 @@ export function renderTeamsTab(root) {
   let totalDirectoryCount = 0
   let cachedTeams = []
   let cachedUsers = []
+  let cachedTeamUsers = null
   let cachedAdmins = []
   let cachedStats = null
   let cachedVoteReport = null
@@ -375,10 +376,14 @@ export function renderTeamsTab(root) {
 
     const teamCards = showTeams
       ? cachedTeams.map((t) => {
-          const teamUsers = cachedUsers.filter(
+          const teamUsers = (cachedTeamUsers || cachedUsers).filter(
             (u) => u.team_id === t.id && TEAM_ROLES.has(u.role)
           )
           const leaders = teamUsers.filter((u) => u.role === 'leader')
+          const reviewers = teamUsers.filter((u) => u.role === 'reviewer' || u.is_reviewer)
+          const membersOnly = teamUsers.filter(
+            (u) => u.role !== 'leader' && u.role !== 'reviewer' && !u.is_reviewer
+          )
           const stFallback = statsMap[t.id] || { done_today: 0, done_total: 0 }
           const totalInTeam = stFallback.member_count ?? teamUsers.length
           const todayRow = todaySummaryMap[t.id] || todaySummaryMap[t.name]
@@ -479,6 +484,47 @@ export function renderTeamsTab(root) {
                   'font-size:0.82rem;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
               },
               `Leader: ${leaders.length ? leaders.map((l) => l.name).join(', ') : 'Chưa có'}`
+            ),
+            h(
+              'div',
+              {
+                style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.76rem;',
+              },
+              h(
+                'span',
+                {
+                  style:
+                    'background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-weight:600;',
+                },
+                `Leader: ${leaders.length}`
+              ),
+              h(
+                'span',
+                {
+                  style:
+                    'background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;font-weight:600;',
+                  title: reviewers.map((reviewer) => reviewer.name).join(', '),
+                },
+                `Reviewer: ${reviewers.length}`
+              ),
+              h(
+                'span',
+                {
+                  style:
+                    'background:#f1f5f9;color:#334155;padding:2px 8px;border-radius:999px;font-weight:600;',
+                },
+                `Member: ${membersOnly.length}`
+              ),
+              reviewers.length
+                ? h(
+                    'span',
+                    {
+                      style: 'color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+                      title: reviewers.map((reviewer) => reviewer.name).join(', '),
+                    },
+                    `(${reviewers.map((reviewer) => reviewer.name).join(', ')})`
+                  )
+                : null
             ),
             h(
               'div',
@@ -923,6 +969,81 @@ export function renderTeamsTab(root) {
     }
   }
 
+  function parseDirectoryPage(response) {
+    const items = Array.isArray(response)
+      ? response
+      : (response?.items || response?.rows || [])
+    const rawTotal = Array.isArray(response)
+      ? items[0]?.total_count
+      : (response?.total_count ?? response?.total)
+    const parsedTotal = Number(rawTotal)
+
+    return {
+      items,
+      total: rawTotal == null || !Number.isFinite(parsedTotal) ? null : Math.max(0, parsedTotal),
+    }
+  }
+
+  async function loadAllTeamUsers(version) {
+    const firstResponse = await directory({
+      limit: MEMBERS_PAGE_SIZE,
+      offset: 0,
+      teamFilter: 'ALL',
+    })
+    if (!alive || version !== loadVersion) return null
+
+    const firstPage = parseDirectoryPage(firstResponse)
+    const users = [...firstPage.items]
+    const seenIds = new Set(
+      firstPage.items.filter((user) => user.id != null).map((user) => String(user.id))
+    )
+    let offset = MEMBERS_PAGE_SIZE
+
+    while (
+      firstPage.total == null
+        ? users.length >= offset
+        : offset < firstPage.total
+    ) {
+      if (!alive || version !== loadVersion) return null
+
+      const offsets = []
+      for (let i = 0; i < 8; i++) {
+        const nextOffset = offset + i * MEMBERS_PAGE_SIZE
+        if (firstPage.total != null && nextOffset >= firstPage.total) break
+        offsets.push(nextOffset)
+      }
+      if (!offsets.length) break
+
+      const pages = await Promise.all(
+        offsets.map((pageOffset) =>
+          directory({
+            limit: MEMBERS_PAGE_SIZE,
+            offset: pageOffset,
+            teamFilter: 'ALL',
+          })
+        )
+      )
+      if (!alive || version !== loadVersion) return null
+
+      const parsedPages = pages.map(parseDirectoryPage)
+      for (const page of parsedPages) {
+        for (const user of page.items) {
+          if (user.id == null || !seenIds.has(String(user.id))) {
+            users.push(user)
+            if (user.id != null) seenIds.add(String(user.id))
+          }
+        }
+      }
+
+      offset += offsets.length * MEMBERS_PAGE_SIZE
+      if (firstPage.total == null && parsedPages.some((page) => page.items.length < MEMBERS_PAGE_SIZE)) {
+        break
+      }
+    }
+
+    return users
+  }
+
   async function load({ includeDirectory = true } = {}) {
     const version = ++loadVersion
     cachedVoteReport = null
@@ -962,6 +1083,19 @@ export function renderTeamsTab(root) {
       renderAdminsSection()
       renderAssignmentTable()
       say(`Đã tải ${teams.length} team và ${cachedUsers.length} nhân sự (trang ${memberPage}).`)
+      if (includeDirectory) {
+        loadAllTeamUsers(version)
+          .then((users) => {
+            if (!users || !alive || version !== loadVersion) return
+            cachedTeamUsers = users
+            renderDashboard()
+          })
+          .catch((err) => {
+            if (alive && version === loadVersion) {
+              say(`Không tải được đầy đủ nhân sự cho thống kê team: ${err.message}`, true)
+            }
+          })
+      }
       try {
         const [report, tHistory, aStats, aHistory] = await Promise.all([
           voteReport(),
