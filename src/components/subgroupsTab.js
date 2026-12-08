@@ -12,7 +12,8 @@ export function renderSubgroupsTab(container, user) {
   let rtTimer = null
   let searchTimer = null
   const isAdmin = user.role === 'admin'
-  const canManageMemberKpi = isAdmin || user.role === 'leader'
+  const canManageMemberKpi = user.role === 'leader'
+  const actorCode = String(user?.code || '').trim() || null
   let teams = []
   let members = []
   let totalMembersCount = 0
@@ -127,9 +128,10 @@ export function renderSubgroupsTab(container, user) {
   }
 
   function getMemberDoneKpi(m) {
-    const stat = memberProgressMap[String(m.id)]
+    const codeKey = String(m.code || '').trim().toUpperCase()
+    const stat = memberProgressMap[String(m.id)] || (codeKey ? memberProgressMap[codeKey] : null)
     const done = Number(stat?.done_today ?? stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
-    const kpi = Number(stat?.member_kpi ?? m.daily_kpi_target ?? 0) || 0
+    const kpi = Number(stat?.member_kpi ?? 0) || 0
     return { done, kpi }
   }
 
@@ -143,6 +145,7 @@ export function renderSubgroupsTab(container, user) {
     try {
       const dailyKpi = Math.floor(value)
       await rpcAuthed('admin_set_member_daily_kpi', {
+        p_code: actorCode,
         p_user_ids: ids,
         p_daily_kpi: dailyKpi,
       })
@@ -1115,9 +1118,20 @@ export function renderSubgroupsTab(container, user) {
       members = normalized.list
       totalMembersCount = normalized.total
       report = kpiRows || []
-      memberProgressMap = Object.fromEntries(
-        (memberRows || []).map((r) => [String(r.user_id ?? r.id), r])
-      )
+      const nextMemberProgressMap = {}
+      for (const row of Array.isArray(memberRows) ? memberRows : []) {
+        const kpiRow = {
+          ...row,
+          done_today: Number(row.done_today ?? row.done_count ?? 0) || 0,
+          member_kpi: Number(row.member_kpi ?? 0) || 0,
+        }
+        if (row.user_id != null) nextMemberProgressMap[String(row.user_id)] = kpiRow
+        if (row.id != null) nextMemberProgressMap[String(row.id)] = kpiRow
+        if (row.user_code) {
+          nextMemberProgressMap[String(row.user_code).trim().toUpperCase()] = kpiRow
+        }
+      }
+      memberProgressMap = nextMemberProgressMap
 
       rerenderFilteredViews()
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
