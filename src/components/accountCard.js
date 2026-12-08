@@ -3,6 +3,7 @@ import { copyText } from '../utils/clipboard.js'
 import { generateTOTP } from '../utils/totp.js'
 import { typeBadge } from './badges.js'
 import { toast } from './toast.js'
+import { openDialog } from './dialog.js'
 
 const MASK = '••••••'
 
@@ -145,7 +146,13 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
     style: `display:${isEditingSecret ? 'flex' : 'none'};align-items:center;gap:6px;`,
   }, secretInput, clearOtpBtn)
 
+  let cardEl = null
+
   async function refreshOtp() {
+    if (cardEl && !cardEl.isConnected) {
+      stopOtpTimer()
+      return
+    }
     if (!expanded2FA) return
     const clean = normalizeSecretInput(secretInput.value)
     if (!clean) {
@@ -220,12 +227,96 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
 
   function getValidSecretToSave() {
     const clean = normalizeSecretInput(secretInput.value)
-    if (!clean || otpCodeEl.textContent === '------') return null
-    return clean
+    return clean || null
   }
 
   const isCooling = Boolean(cooldownText)
   const canReportError = item.type === 'gmail' && typeof onReportError === 'function' && !isCooling
+
+  function openReportErrorDialog() {
+    const report = async (code, reason, button) => {
+      button.disabled = true
+      try {
+        const result = await onReportError({
+          ...item,
+          error_code: code,
+          error_reason: reason,
+        })
+        if (result === false) {
+          button.disabled = false
+          return
+        }
+        stopOtpTimer()
+        dlg.close()
+      } catch (err) {
+        toast(err?.message || 'Không báo lỗi được', 'err')
+        button.disabled = false
+      }
+    }
+
+    const makeQuickBtn = (code, label) =>
+      h(
+        'button',
+        {
+          class: 'btn btn-outline',
+          type: 'button',
+          style: 'width:100%;justify-content:flex-start;padding:12px;',
+          onclick: (event) => report(code, label, event.currentTarget),
+        },
+        label,
+      )
+
+    const otherInput = h('textarea', {
+      class: 'input',
+      rows: 4,
+      placeholder: 'Nhập mô tả lỗi...',
+    })
+    const otherSubmitBtn = h(
+      'button',
+      {
+        class: 'btn btn-danger',
+        type: 'button',
+        style: 'margin-top:8px;',
+        onclick: () => {
+          const reason = otherInput.value.trim()
+          if (!reason) {
+            toast('Vui lòng nhập mô tả lỗi', 'err')
+            otherInput.focus()
+            return
+          }
+          report('other', reason, otherSubmitBtn)
+        },
+      },
+      'Xác nhận',
+    )
+    const otherBox = h('div', {}, otherInput, otherSubmitBtn)
+    otherBox.style.display = 'none'
+
+    const dlg = openDialog(
+      `Báo lỗi - ${item.identifier}`,
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:10px;' },
+        makeQuickBtn('identifier', 'Sai email / tài khoản vô hiệu hóa'),
+        makeQuickBtn('password', 'Sai mật khẩu'),
+        makeQuickBtn('checkpoint', 'Checkpoint / xác minh'),
+        h(
+          'button',
+          {
+            class: 'btn btn-outline',
+            type: 'button',
+            style: 'width:100%;justify-content:flex-start;padding:12px;',
+            onclick: () => {
+              otherBox.style.display = otherBox.style.display === 'none' ? 'block' : 'none'
+              if (otherBox.style.display === 'block') otherInput.focus()
+            },
+          },
+          'Khác',
+        ),
+        otherBox,
+      ),
+    )
+  }
 
   const baseBtnStyle = 'height:38px;padding:0 16px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-size:14px;font-weight:600;border-radius:8px;'
 
@@ -235,10 +326,12 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
       type: 'button',
       disabled: busy || isCooling,
       style: `${baseBtnStyle}flex:1;`,
-      onclick: () => {
-        stopOtpTimer()
-        if (!isCooling) {
-          onDone(item.id, getValidSecretToSave())
+      onclick: async () => {
+        if (isCooling) return
+        try {
+          await onDone(item.id, getValidSecretToSave())
+          stopOtpTimer()
+        } catch {
         }
       },
     }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
@@ -252,10 +345,7 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
         disabled: busy,
         title: 'Báo lỗi mail này cho Admin và tạm khóa',
         style: `${baseBtnStyle}flex:0 0 auto;min-width:96px;background:#c83737;color:#ffffff;border:none;`,
-        onclick: () => {
-          stopOtpTimer()
-          onReportError(item)
-        },
+        onclick: () => openReportErrorDialog(),
       }, '⚠ Lỗi'),
     )
   }
@@ -275,7 +365,8 @@ export function accountCard(item, { busy, onDone, onReportError, onDelete, coold
     )
   }
 
-  return h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''}` },
+  cardEl = h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''}` },
     h('div', { class: 'acc-info' }, ...rows),
     h('div', { class: 'acc-actions', style: 'display:flex;align-items:stretch;gap:8px;width:100%;' }, ...actions))
+  return cardEl
 }

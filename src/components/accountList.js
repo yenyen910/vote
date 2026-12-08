@@ -8,20 +8,10 @@ import { onAccountsChanged } from '../services/realtime.js'
 import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/constants.js'
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
-import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
 
 const IDLE_TIMEOUT_SEC = 15 * 60 // 15 phút (900 giây)
 const SESSION_SYNC_INTERVAL_MS = 60_000 // Chỉ đối chiếu check_vote_session tối đa 1 lần / phút
-
-const ERROR_PRESETS = [
-  'Sai mật khẩu',
-  'Bị khóa / 2FA',
-  'Vô hiệu hóa / Die',
-  'Bắt xác minh SĐT',
-  'Không đăng nhập được web',
-  'Khác',
-]
 
 function fmtIdleTimer(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -167,7 +157,7 @@ export function mountAccountList(el, opts = {}) {
       accountCard(it, {
         busy: busy.has(it.id),
         onDone: (id, totpSecret) => done(id, totpSecret),
-        onReportError: openReportErrorDialog,
+        onReportError: reportAccountError,
       }),
     )
     if (items.length < PER_MEMBER) {
@@ -278,96 +268,30 @@ export function mountAccountList(el, opts = {}) {
       if (typeof opts.onCommonDone === 'function') {
         await opts.onCommonDone()
       }
-    } catch (e) {
-      toast(e.message, 'err')
+    } catch (err) {
+      toast(err?.message || 'Không hoàn thành được tài khoản', 'err')
+      throw err
     } finally {
       busy.delete(id)
       render()
     }
   }
 
-  function openReportErrorDialog(item) {
-    let selectedPreset = ERROR_PRESETS[0]
-    const noteLabel = h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Ghi chú thêm')
-    const noteInput = h('input', {
-      class: 'input',
-      type: 'text',
-      maxLength: 160,
-      placeholder: 'Nhập chi tiết lỗi',
-    })
-
-    const chipButtons = ERROR_PRESETS.map((label) => {
-      const btn = h('button', {
-        type: 'button',
-        class: 'btn btn-sm',
-        onclick: () => {
-          selectedPreset = selectedPreset === label ? '' : label
-          syncChips()
-        },
-      }, label)
-      return { label, btn }
-    })
-
-    function syncNoteRequirement() {
-      const requireNote = selectedPreset === 'Khác' || !selectedPreset
-      noteLabel.textContent = requireNote ? 'Ghi chú thêm (bắt buộc):' : 'Ghi chú thêm'
-      noteInput.placeholder = requireNote ? 'Nhập chi tiết lỗi (bắt buộc)…' : 'Nhập chi tiết lỗi'
+  async function reportAccountError(info) {
+    busy.add(info.id)
+    render()
+    try {
+      state = await reportMailError(info.id, info.error_reason, info.error_code, activeType)
+      idleRemainingSec = IDLE_TIMEOUT_SEC
+      lastSessionCheckAt = Date.now()
+      toast(`Đã báo lỗi ${info.identifier} (${info.error_reason})`, 'ok')
+    } catch (err) {
+      toast(err?.message || 'Không báo lỗi được', 'err')
+      return false
+    } finally {
+      busy.delete(info.id)
+      render()
     }
-
-    function syncChips() {
-      for (const { label, btn } of chipButtons) {
-        const active = selectedPreset === label
-        btn.style.cssText = active
-          ? 'background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-weight:700;'
-          : 'background:#f8fafc;color:#334155;border:1px solid #cbd5e1;'
-      }
-      syncNoteRequirement()
-    }
-    syncChips()
-
-    const submitBtn = h('button', {
-      type: 'button',
-      class: 'btn',
-      style: 'background:#f59e0b;color:#fff;border:1px solid #d97706;font-weight:700;',
-      onclick: async () => {
-        const extra = noteInput.value.trim()
-        if ((selectedPreset === 'Khác' || !selectedPreset) && !extra) {
-          toast('Vui lòng nhập ghi chú khi chọn "Khác"', 'err')
-          noteInput.focus()
-          return
-        }
-        const finalReason = [selectedPreset, extra].filter(Boolean).join(' — ')
-        submitBtn.disabled = true
-        busy.add(item.id)
-        render()
-        try {
-          state = await reportMailError(item.id, finalReason, activeType)
-          d.close()
-          toast(`Đã báo lỗi mail ${item.identifier}`, 'ok')
-        } catch (e) {
-          toast(e.message, 'err')
-          submitBtn.disabled = false
-        } finally {
-          busy.delete(item.id)
-          render()
-        }
-      },
-    }, 'Báo lỗi')
-
-    const d = openDialog(
-      'Báo lỗi tài khoản Mail',
-      h('div', { class: 'form', style: 'display:flex;flex-direction:column;gap:12px;' },
-        h('div', {},
-          h('span', { class: 'muted', style: 'font-size:13px;' }, 'Mail: '),
-          h('strong', {}, item.identifier)),
-        h('div', {},
-          h('div', { style: 'font-size:13px;font-weight:600;margin-bottom:6px;' }, 'Nguyên nhân lỗi:'),
-          h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;' }, ...chipButtons.map((c) => c.btn))),
-        h('div', {},
-          noteLabel,
-          noteInput)),
-      [submitBtn],
-    )
   }
 
   render()

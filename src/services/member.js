@@ -30,11 +30,12 @@ export const completeAccount = async (accountId, type = 'all', totpSecret = null
     type,
   )
 
-export const reportMailError = async (accountId, reason, type = 'all') =>
+export const reportMailError = async (accountId, reason, errorCode, type = 'all') =>
   attachNextAvailable(
     await rpcAuthed('report_mail_error', {
       p_account_id: accountId,
       p_reason: reason || null,
+      p_error_code: errorCode || null,
       p_type: type || null,
     }),
     type,

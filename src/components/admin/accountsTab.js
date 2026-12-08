@@ -53,7 +53,25 @@ function isErrorRecord(r) {
 function doneRecordsOf(a) {
   return (a.records || []).filter((r) => !isErrorRecord(r))
 }
+const runsOf = (a) => (a.records || []).slice(0, MAX_DAILY_RUNS)
 
+function lockInfo(a) {
+  const r = [...(a.records || [])].reverse().find(isErrorRecord)
+
+  return {
+    by: String(
+      r?.member_name ||
+      a?.locked_by_name ||
+      a?.locked_by ||
+      ''
+    ).trim(),
+    at:
+      r?.event_at ||
+      r?.checked_at ||
+      a?.locked_at ||
+      null,
+  }
+}
 function maxStormMultiplier(a) {
   const recs = doneRecordsOf(a)
   const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
@@ -168,6 +186,7 @@ function parseAccountsCsvText(text) {
   const startIdx = hasHeader ? 1 : 0
   const items = []
   const errors = []
+  const seen = new Set()
 
   for (let i = startIdx; i < rawLines.length; i++) {
     const lineNo = i + 1
@@ -180,15 +199,31 @@ function parseAccountsCsvText(text) {
       continue
     }
 
-    const rawSecret = getCol('secret_ref')
-    const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
+    const type = (getCol('type') || 'gmail').toLowerCase()
 
-    items.push({
-      type: (getCol('type') || 'gmail').toLowerCase(),
-      identifier: rawIden,
-      secret_ref: rawSecret || null,
-      totp_secret: cleanTotp || null,
-    })
+if (!TYPES[type]) {
+  errors.push(`Dòng ${lineNo}: loại "${type}" không hợp lệ.`)
+  continue
+}
+
+const key = `${type}|${rawIden.trim().toLowerCase()}`
+
+if (seen.has(key)) {
+  errors.push(`Dòng ${lineNo}: trùng "${rawIden}".`)
+  continue
+}
+
+seen.add(key)
+
+const rawSecret = getCol('secret_ref')
+const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
+
+items.push({
+  type,
+  identifier: rawIden,
+  secret_ref: rawSecret || null,
+  totp_secret: cleanTotp || null,
+})
   }
 
   return { items, errors }
@@ -223,6 +258,7 @@ export function renderAccountsTab(el, user) {
       if (!datePicker.value) return
       f.date = datePicker.value
       f.storm = ''
+      stormSelect.value = ''
       page = 1
       renderDateBar()
       loadAll()
@@ -250,13 +286,15 @@ export function renderAccountsTab(el, user) {
       const holder = getHolderName(a)
       const cdSec = getCooldownRemainingSec(a)
       const stateText =
-        effState === 'assigned'
-          ? `Đang làm: ${holder}`
-          : effState === 'cooldown'
-          ? `Cooldown (${cdSec}s)`
-          : effState === 'off'
-          ? STATES.off || 'Tắt / Lỗi'
-          : STATES.free || 'Sẵn sàng'
+  String(a?.status || '').toLowerCase() === 'locked'
+    ? `Tạm khóa (báo bởi ${lockInfo(a).by || '—'})`
+    : effState === 'assigned'
+    ? `Đang làm: ${holder}`
+    : effState === 'cooldown'
+    ? `Cooldown (${cdSec}s)`
+    : effState === 'off'
+    ? STATES.off || 'Tắt / Lỗi'
+    : STATES.free || 'Sẵn sàng'
       lines.push(
         [
           fullDateLabel(f.date),
@@ -299,6 +337,7 @@ export function renderAccountsTab(el, user) {
               if (f.date === today) return
               f.date = today
               f.storm = ''
+              stormSelect.value = ''
               page = 1
               renderDateBar()
               loadAll()
@@ -325,7 +364,7 @@ export function renderAccountsTab(el, user) {
   const search = h('input', {
     type: 'search',
     class: 'input',
-    placeholder: 'Tìm identifier, key 2FA, người vote hoặc lỗi…',
+    placeholder: 'Tìm tài khoản, người đã/đang làm',
     style: 'min-width:200px;',
     oninput: () => {
       f.q = search.value.trim().toLowerCase()
@@ -668,7 +707,7 @@ export function renderAccountsTab(el, user) {
   }
 
   function openHistory(a) {
-    const recs = doneRecordsOf(a)
+    const recs = runsOf(a)
     const holder = getHolderName(a)
     const tableRows = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
       const rec = recs[idx]
@@ -682,7 +721,15 @@ export function renderAccountsTab(el, user) {
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
           h('td', {}, rec.member_name || holder || '—'),
           h('td', {}, formatTimeVN(timeIso)),
-          h('td', {}, mult > 1 ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})` : 'Thường (x1)')
+          h(
+  'td',
+  {},
+  isErrorRecord(rec)
+    ? '✗ Báo khóa (không cooldown)'
+    : mult > 1
+    ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})`
+    : 'Thường (x1)'
+)
         )
       }
       return h(
@@ -793,15 +840,22 @@ export function renderAccountsTab(el, user) {
     let okCount = 0
     let failCount = 0
     try {
-      for (const id of ids) {
-        try {
-          await rpcAuthed('admin_delete_account', { p_id: id })
-          selectedIds.delete(id)
-          okCount++
-        } catch {
-          failCount++
-        }
-      }
+      const results = await Promise.allSettled(
+  ids.map((id) =>
+    rpcAuthed('admin_delete_account', {
+      p_id: id,
+    })
+  )
+)
+
+results.forEach((r, i) => {
+  if (r.status === 'fulfilled') {
+    selectedIds.delete(ids[i])
+    okCount++
+  } else {
+    failCount++
+  }
+})
       await broadcastBoardChanged('accounts')
       await loadAll()
       toast(
@@ -891,21 +945,64 @@ export function renderAccountsTab(el, user) {
   }
 
   function stateCell(a) {
-    const effState = getEffectiveState(a)
-    if (effState === 'off') {
-      return tag(STATES.off || 'Tắt / Lỗi', 'off')
-    }
-    if (effState === 'assigned') {
-      const holder = getHolderName(a)
-      return tag(holder ? `Đang làm: ${holder}` : (STATES.assigned || 'Đang làm'), 'assigned')
-    }
-    if (effState === 'cooldown' && a.available_at) {
-      const t = tag(countdownClock(a.available_at) || STATES.cooldown || 'Cooldown', 'cooldown')
-      t.dataset.until = a.available_at
-      return t
-    }
-    return tag(STATES.free, 'free')
+  const status = String(a?.status || '').toLowerCase()
+
+  if (status === 'locked') {
+    const { by, at } = lockInfo(a)
+
+    return h(
+      'div',
+      {},
+      h(
+        'span',
+        {
+          style:
+            'display:inline-block;padding:2px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-size:12px;font-weight:700;',
+        },
+        'Tạm khóa'
+      ),
+      h(
+        'div',
+        {
+          class: 'muted',
+          style: 'font-size:11px;margin-top:2px;color:#dc2626;',
+        },
+        `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`
+      )
+    )
   }
+
+  const effState = getEffectiveState(a)
+
+  if (effState === 'off') {
+    return tag(STATES.off || 'Tắt / Lỗi', 'off')
+  }
+
+  if (effState === 'assigned') {
+    const holder = getHolderName(a)
+
+    return tag(
+      holder
+        ? `Đang làm: ${holder}`
+        : (STATES.assigned || 'Đang làm'),
+      'assigned'
+    )
+  }
+
+  if (effState === 'cooldown' && a.available_at) {
+    const t = tag(
+      countdownClock(a.available_at) ||
+        STATES.cooldown ||
+        'Cooldown',
+      'cooldown'
+    )
+
+    t.dataset.until = a.available_at
+    return t
+  }
+
+  return tag(STATES.free, 'free')
+}
 
   function stormSummaryCell(a) {
     const stormRec = doneRecordsOf(a).find((r) => (Number(r.storm_multiplier) || 1) > 1)
@@ -923,30 +1020,54 @@ export function renderAccountsTab(el, user) {
   }
 
   function progressCell(a) {
-    const doneCount = doneRecordsOf(a).length
-    const badges = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
-      const runNum = idx + 1
-      const done = idx < doneCount
+  const runs = runsOf(a)
+
+  const badges = Array.from(
+    { length: MAX_DAILY_RUNS },
+    (_, idx) => {
+      const r = runs[idx]
+      const bad = r && isErrorRecord(r)
+
+      const color = !r
+        ? 'background:#f1f5f9;color:#94a3b8;'
+        : bad
+        ? 'background:#fee2e2;color:#b91c1c;font-weight:700;'
+        : 'background:#dcfce7;color:#166534;font-weight:600;'
+
       return h(
         'span',
         {
-          style: done
-            ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;'
-            : 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;background:#f1f5f9;color:#94a3b8;',
+          style:
+            `display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;${color}`,
         },
-        done ? `L${runNum} ✓` : `L${runNum}`
+        !r
+          ? `L${idx + 1}`
+          : bad
+          ? `L${idx + 1} ✗`
+          : `L${idx + 1} ✓`
       )
-    })
-    return h(
-      'div',
+    }
+  )
+
+  return h(
+    'div',
+    {
+      style:
+        'display:flex;align-items:center;gap:4px;flex-wrap:wrap;cursor:pointer;',
+      onclick: () => openHistory(a),
+    },
+    ...badges,
+    h(
+      'span',
       {
-        style: 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;cursor:pointer;',
-        onclick: () => openHistory(a),
+        class: 'muted',
+        style: 'font-size:12px;margin-left:4px;',
       },
-      ...badges,
-      h('span', { class: 'muted', style: 'font-size:12px;margin-left:4px;' }, `(${doneCount}/${MAX_DAILY_RUNS})`)
+      `(${runs.length}/${MAX_DAILY_RUNS})`
     )
-  }
+  )
+}
+
 
   function renderTable() {
     bulkBar.style.display = selectedIds.size > 0 ? 'flex' : 'none'

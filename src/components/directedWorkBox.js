@@ -147,24 +147,22 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     }
   }
 
-  async function handleReportError(acc) {
-    const key = String(acc.assignment_id || acc.id)
+  async function handleReportError(info) {
+    const key = String(info.assignment_id || info.id)
     busy.add(key)
     render()
     try {
       await rpcAuthed('member_report_assignment_error', {
-        p_assignment_id: acc.assignment_id ?? null,
-        p_account_id: acc.id,
-      }).catch(async () => {
-        await rpcAuthed('member_complete_assignment', {
-          p_assignment_id: acc.assignment_id ?? null,
-          p_account_id: acc.id,
-        })
+        p_assignment_id: info.assignment_id ?? null,
+        p_account_id: info.id,
+        p_error_code: info.error_code,
+        p_error_reason: info.error_reason,
       })
-      toast(`Đã báo lỗi acc ${acc.identifier || ''}`, 'ok')
+      toast(`Đã báo lỗi ${info.identifier} (${info.error_reason})`, 'ok')
       await refresh(true)
     } catch (err) {
-      toast(err.message, 'err')
+      toast(err?.message || 'Không báo lỗi được', 'err')
+      return false
     } finally {
       busy.delete(key)
       if (alive) render()

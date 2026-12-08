@@ -53,7 +53,28 @@ function isErrorRecord(r) {
 function doneRecordsOf(a) {
   return (a.records || []).filter((r) => !isErrorRecord(r))
 }
+const runsOf = (a) => (a.records || []).slice(0, MAX_DAILY_RUNS)
 
+function lockInfo(a) {
+  const r = [...(a.records || [])].reverse().find(isErrorRecord)
+
+  return {
+    by: String(
+      r?.member_name ||
+      r?.reporter_name ||
+      a?.locked_by_name ||
+      a?.locked_by ||
+      a?.error_reporter_name ||
+      a?.reported_by_name ||
+      ''
+    ).trim(),
+    at:
+      r?.event_at ||
+      r?.checked_at ||
+      a?.locked_at ||
+      null,
+  }
+}
 function maxStormMultiplier(a) {
   const recs = doneRecordsOf(a)
   const fromRecs = recs.reduce((mx, r) => Math.max(mx, Number(r.storm_multiplier) || 1), 1)
@@ -70,7 +91,15 @@ function getCooldownRemainingSec(a) {
 }
 
 function getHolderName(a) {
-  return String(a?.assigned_to_name || a?.assigned_to || a?.holder_name || '').trim()
+  const activeHolder =
+    a?.current_holder_name ||
+    a?.active_member_name ||
+    a?.holder_name ||
+    a?.active_assignment_name ||
+    (a?.state === 'assigned' && !a?.assigned_to_user_id && !a?.assigned_id && !a?.isassigned
+      ? a?.assigned_to_name || a?.assigned_to
+      : '')
+  return String(activeHolder || '').trim()
 }
 
 function isOffStatus(a) {
@@ -79,14 +108,18 @@ function isOffStatus(a) {
 }
 
 function getEffectiveState(a) {
+  if (String(a?.status || '').toLowerCase() === 'locked') return 'locked'
   if (isOffStatus(a)) return 'off'
+  if (a?.state === 'assigned' && !a?.assigned_to_user_id && !a?.assigned_id && !a?.isassigned) {
+    return 'assigned'
+  }
   if (getHolderName(a)) return 'assigned'
   if (getCooldownRemainingSec(a) > 0) return 'cooldown'
   return 'free'
 }
 
 function getAssignedFilterState(a) {
-  if (getHolderName(a) || a?.assigned_to_user_id || a?.assigned_id || a?.isassigned === true) {
+  if (a?.assigned_to_user_id || a?.assigned_id || a?.isassigned === true) {
     return 'assigned'
   }
   return 'unassigned'
@@ -173,7 +206,7 @@ function parseDirectedCsvText(text) {
   }
 
   const startIdx = hasHeader ? 1 : 0
-  const items = []
+  const itemMap = new Map()
   const errors = []
 
   for (let i = startIdx; i < rawLines.length; i++) {
@@ -195,15 +228,30 @@ function parseDirectedCsvText(text) {
 
     const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
 
-    items.push({
-      type: (getCol('type') || 'gmail').toLowerCase(),
-      identifier: rawIden,
-      secret_ref: rawSecret,
-      totp_secret: cleanTotp || null,
-    })
+    const type = (getCol('type') || 'gmail').toLowerCase()
+
+if (!TYPES[type]) {
+  errors.push(
+    `Dòng ${lineNo} (${rawIden}): loại "${type}" không hợp lệ.`
+  )
+  continue
+}
+
+itemMap.set(
+  `${type}|${rawIden.toLowerCase()}`,
+  {
+    type,
+    identifier: rawIden,
+    secret_ref: rawSecret,
+    totp_secret: cleanTotp || null,
+  }
+)
   }
 
-  return { items, errors }
+  return {
+  items: [...itemMap.values()],
+  errors,
+}
 }
 
 function formatMemberLabel(m) {
@@ -402,8 +450,21 @@ export function renderDirectedAccountsTab(el, user) {
 
   const selectedIds = new Set()
   const deletingIds = new Set()
+  let bulkBusy = false
   const f = { q: '', type: '', state: '', assignState: '', storm: '', sort: 'default', date: vnDateStr(0) }
+function recipientOf(a) {
+  const rawId = a?.assigned_to_user_id || a?.assigned_id
+  const id = rawId ? String(rawId) : ''
 
+  const m = id
+    ? members.find((x) => String(x.id) === id)
+    : null
+
+  return {
+    id,
+    name: a?.recipient_name || m?.name || m?.code || a?.assigned_to_name || '',
+  }
+}
   const dateBar = h('div', {
     class: 'toolbar',
     style: 'margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;',
@@ -421,7 +482,8 @@ export function renderDirectedAccountsTab(el, user) {
       f.storm = ''
       page = 1
       renderDateBar()
-      renderTable()
+      stormSelect.value = ''
+loadAll()
     },
   })
 
@@ -443,14 +505,17 @@ export function renderDirectedAccountsTab(el, user) {
     const lines = [headers.map(csvCell).join(',')]
     for (const a of shown) {
       const doneCount = doneRecordsOf(a).length
-      const holder = getHolderName(a)
+      const recipient = recipientOf(a)
       const effState = getEffectiveState(a)
       const cdSec = getCooldownRemainingSec(a)
+      const lockedBy = lockInfo(a).by
       const stateText =
         effState === 'assigned'
-          ? `Đang làm: ${holder}`
+          ? `Đang làm: ${getHolderName(a)}`
           : effState === 'cooldown'
           ? `Cooldown (${cdSec}s)`
+          : effState === 'locked'
+          ? `Tạm khóa${lockedBy ? ` (báo bởi ${lockedBy})` : ''}`
           : effState === 'off'
           ? STATES.off || 'Tắt / Lỗi'
           : STATES.free || 'Sẵn sàng'
@@ -461,7 +526,7 @@ export function renderDirectedAccountsTab(el, user) {
           a.identifier || '',
           a.secret_ref || '',
           normalizeTotpSecret(a.totp_secret || ''),
-          holder || 'Chưa giao',
+          recipient.name || 'Chưa giao',
           stateText,
           doneCount,
         ]
@@ -499,7 +564,8 @@ export function renderDirectedAccountsTab(el, user) {
               f.storm = ''
               page = 1
               renderDateBar()
-              renderTable()
+             stormSelect.value = ''
+loadAll()
             },
           },
           `Hôm nay (${shortDateLabel(today)})`
@@ -522,7 +588,7 @@ export function renderDirectedAccountsTab(el, user) {
   const search = h('input', {
     type: 'search',
     class: 'input',
-    placeholder: 'Tìm identifier, key 2FA, người nhận hoặc lỗi…',
+    placeholder: 'Tìm identifier, mật khẩu, key 2FA hoặc người nhận…',
     style: 'min-width:200px;',
     oninput: () => {
       f.q = search.value.trim().toLowerCase()
@@ -561,7 +627,8 @@ export function renderDirectedAccountsTab(el, user) {
       },
     },
     h('option', { value: '' }, 'Mọi trạng thái'),
-    ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l))
+    ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l)),
+    h('option', { value: 'locked' }, 'Tạm khóa')
   )
 
   const assignFilterSel = h(
@@ -579,6 +646,25 @@ export function renderDirectedAccountsTab(el, user) {
     h('option', { value: 'assigned' }, 'Đã giao'),
     h('option', { value: 'unassigned' }, 'Chưa giao')
   )
+
+  function fillRecipientFilter() {
+    const selected = f.assignState
+    const userOptions = members
+      .filter((m) => m?.id != null)
+      .map((m) => h('option', { value: `u:${m.id}` }, `Người nhận: ${formatMemberLabel(m)}`))
+    assignFilterSel.replaceChildren(
+      h('option', { value: '' }, 'Tất cả (Đã giao / Chưa giao)'),
+      h('option', { value: 'assigned' }, 'Đã giao'),
+      h('option', { value: 'unassigned' }, 'Chưa giao'),
+      ...userOptions,
+    )
+    if ([...assignFilterSel.options].some((option) => option.value === selected)) {
+      assignFilterSel.value = selected
+    } else {
+      f.assignState = ''
+      assignFilterSel.value = ''
+    }
+  }
 
   const stormSelect = h(
     'select',
@@ -667,6 +753,9 @@ export function renderDirectedAccountsTab(el, user) {
     summaryLeft,
     summaryRight
   )
+  const recipientSummary = h('div', {
+    style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;',
+  })
 
   const box = h('div', { class: 'table-wrap' })
 
@@ -741,6 +830,7 @@ export function renderDirectedAccountsTab(el, user) {
     ),
     fileInputHidden,
     assignBar,
+    recipientSummary,
     summary,
     box,
     paginationBar
@@ -749,9 +839,45 @@ export function renderDirectedAccountsTab(el, user) {
   renderDateBar()
 
   async function importDirectedRows(items) {
-    await rpcAuthed('admin_create_directed_accounts', { p_items: items })
+    const keyOf = (type, identifier) => `${type}|${String(identifier).toLowerCase()}`
+    const existing = new Map(rows.map((row) => [keyOf(row.type, row.identifier), row]))
+    const toCreate = []
+    const toUpdate = []
+
+    for (const item of items) {
+      const old = existing.get(keyOf(item.type, item.identifier))
+      if (old) toUpdate.push([old, item])
+      else toCreate.push(item)
+    }
+
+    let created = 0
+    if (toCreate.length) {
+      const result = await rpcAuthed('admin_create_directed_accounts', { p_items: toCreate })
+      const reportedCreated = Number(typeof result === 'number' ? result : result?.inserted ?? result?.created)
+      created = Number.isFinite(reportedCreated) ? reportedCreated : toCreate.length
+    }
+
+    const updateResults = await Promise.allSettled(
+      toUpdate.map(([old, item]) =>
+        rpcAuthed('admin_update_account', {
+          p_id: old.id,
+          p_row: {
+            type: item.type,
+            identifier: item.identifier,
+            secret_ref: item.secret_ref,
+            totp_secret: item.totp_secret || normalizeTotpSecret(old.totp_secret) || null,
+            status: old.status ?? 'available',
+            cooldown_hours: String(old.cooldown_hours ?? defaultHours),
+          },
+        }),
+      ),
+    )
+    const failed = updateResults.filter((result) => result.status === 'rejected').length
+
     await broadcastBoardChanged('accounts')
     await loadAll()
+
+    return { created, updated: toUpdate.length - failed, failed }
   }
 
   async function onCsvFilePicked() {
@@ -764,10 +890,14 @@ export function renderDirectedAccountsTab(el, user) {
       if (!items.length) {
         return toast(errors[0] || 'Không có dòng hợp lệ (cần đủ tài khoản và mật khẩu).', 'err')
       }
-      await importDirectedRows(items)
+      const r = await importDirectedRows(items)
+      const extra = []
+      if (errors.length) extra.push(`bỏ qua ${errors.length} dòng lỗi`)
+      if (r.failed) extra.push(`${r.failed} acc cập nhật lỗi`)
+
       toast(
-        `Đã import ${items.length} acc chỉ định${errors.length ? ` | Bỏ qua ${errors.length} dòng thiếu thông tin` : ''}.`,
-        errors.length ? 'err' : 'ok'
+        `Import xong: thêm ${r.created}, cập nhật ${r.updated}${extra.length ? ` | ${extra.join(', ')}` : ''}.`,
+        extra.length ? 'err' : 'ok',
       )
     } catch (err) {
       toast(err.message, 'err')
@@ -815,8 +945,9 @@ export function renderDirectedAccountsTab(el, user) {
     const preset = (value, label) =>
       h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { hours.value = value } }, label)
 
-    const initialAssigneeId = item?.assigned_to_user_id ? String(item.assigned_to_user_id) : ''
-    const initialHolder = getHolderName(item)
+    const rawAssigneeId = item?.assigned_to_user_id || item?.assigned_id
+    const initialAssigneeId = rawAssigneeId ? String(rawAssigneeId) : ''
+    const initialRecipient = recipientOf(item).name
     let unassignChecked = false
 
     const assigneeCombobox = createMemberCombobox({
@@ -869,12 +1000,14 @@ export function renderDirectedAccountsTab(el, user) {
             if (item?.id) {
               await rpcAuthed('admin_update_account', {
                 p_id: item.id,
-                p_type: typeSel.value,
-                p_identifier: idenVal,
-                p_secret_ref: passVal,
-                p_totp_secret: cleanTotp || null,
-                p_status: statusSel.value,
-                p_cooldown_hours: Number(hours.value),
+                p_row: {
+                  type: typeSel.value,
+                  identifier: idenVal,
+                  secret_ref: passVal,
+                  totp_secret: cleanTotp || null,
+                  status: statusSel.value,
+                  cooldown_hours: String(hours.value),
+                },
               })
 
               if (chosenAssigneeId && chosenAssigneeId !== initialAssigneeId) {
@@ -883,11 +1016,11 @@ export function renderDirectedAccountsTab(el, user) {
                   p_target_user_id: chosenAssigneeId,
                   p_admin_code: user?.code || null,
                 })
-              } else if (!chosenAssigneeId && unassignChecked && (initialAssigneeId || initialHolder)) {
+              } else if (!chosenAssigneeId && unassignChecked && (initialAssigneeId || initialRecipient)) {
                 await rpcAuthed('admin_unassign_directed_account', {
                   p_account_id: item.id,
                   p_admin_code: user?.code || null,
-                }).catch(() => null)
+                })
               }
 
               toast('Đã cập nhật acc chỉ định.', 'ok')
@@ -941,8 +1074,8 @@ export function renderDirectedAccountsTab(el, user) {
         field(
           'Người được giao',
           assigneeRow,
-          initialHolder
-            ? `Hiện đang giao cho: ${initialHolder}. Gõ để đổi sang người khác hoặc bấm "Bỏ giao".`
+          initialRecipient
+            ? `Hiện đang giao cho: ${initialRecipient}. Gõ để đổi sang người khác hoặc bấm "Bỏ giao".`
             : 'Tùy chọn — gõ tên/mã để giao ngay khi lưu.'
         ),
         field('Trạng thái', statusSel),
@@ -964,7 +1097,7 @@ export function renderDirectedAccountsTab(el, user) {
   }
 
   function openHistory(a) {
-    const recs = doneRecordsOf(a)
+    const recs = runsOf(a)
     const holder = getHolderName(a)
     const tableRows = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
       const rec = recs[idx]
@@ -976,9 +1109,21 @@ export function renderDirectedAccountsTab(el, user) {
           'tr',
           {},
           h('td', {}, h('strong', {}, `Lần ${runNum}`)),
-          h('td', {}, rec.member_name || holder || '—'),
+          h('td', {}, rec.member_name || rec.reporter_name || holder || '—'),
           h('td', {}, formatTimeVN(timeIso)),
-          h('td', {}, mult > 1 ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})` : 'Thường (x1)')
+          h(
+            'td',
+            {},
+            isErrorRecord(rec)
+              ? h(
+                  'span',
+                  { style: 'color:#b91c1c;font-weight:700;' },
+                  `✗ Báo khóa${rec.error_note ? `: ${rec.error_note}` : ' (không cooldown)'}`,
+                )
+              : mult > 1
+                ? `⚡ x${mult} (${rec.storm_window || 'Giờ Bão'})`
+                : 'Thường (x1)',
+          )
         )
       }
       return h(
@@ -1063,46 +1208,52 @@ export function renderDirectedAccountsTab(el, user) {
       'Xóa hẳn'
     )
     if (!ok) return
-    bulkDeleteBtn.disabled = true
-    let okCount = 0
-    let failCount = 0
+    bulkBusy = true
+    renderTable()
     try {
-      for (const id of ids) {
-        try {
-          await rpcAuthed('admin_delete_account', { p_id: id })
-          selectedIds.delete(id)
-          okCount++
-        } catch {
-          failCount++
-        }
-      }
+      const results = await Promise.allSettled(
+        ids.map((id) => rpcAuthed('admin_delete_account', { p_id: id })),
+      )
+      const okCount = results.filter((result) => result.status === 'fulfilled').length
+      const failCount = results.length - okCount
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') selectedIds.delete(ids[index])
+      })
       await broadcastBoardChanged('accounts')
       await loadAll()
       toast(
         failCount ? `Đã xóa hẳn ${okCount}/${ids.length} acc (${failCount} lỗi).` : `Đã xóa hẳn ${okCount} acc.`,
         failCount ? 'err' : 'ok'
       )
+    } catch (err) {
+      toast(err.message, 'err')
     } finally {
-      bulkDeleteBtn.disabled = false
+      bulkBusy = false
+      if (alive) renderTable()
     }
   }
 
-  function applyFilterAndSort(source) {
+  function applyFilterAndSort(source, skipRecipient = false) {
     const filtered = source.filter((a) => {
       if (f.type && a.type !== f.type) return false
       if (f.state) {
         if (getEffectiveState(a) !== f.state) return false
       }
-      if (f.assignState) {
-        if (getAssignedFilterState(a) !== f.assignState) return false
+      if (f.assignState && !skipRecipient) {
+        if (f.assignState.startsWith('u:')) {
+          if (recipientOf(a).id !== f.assignState.slice(2)) return false
+        } else if (getAssignedFilterState(a) !== f.assignState) {
+          return false
+        }
       }
       if (f.q) {
-        const holder = getHolderName(a).toLowerCase()
+        const recipient = recipientOf(a).name.toLowerCase()
         const matchId = (a.identifier || '').toLowerCase().includes(f.q)
         const matchPass = (a.secret_ref || '').toLowerCase().includes(f.q)
         const matchTotp = (a.totp_secret || '').toLowerCase().includes(f.q)
-        const matchHolder = holder.includes(f.q)
-        if (!matchId && !matchPass && !matchTotp && !matchHolder) return false
+        const matchRecipient = recipient.includes(f.q)
+        const matchError = String(a.error_reason || '').toLowerCase().includes(f.q)
+        if (!matchId && !matchPass && !matchTotp && !matchRecipient && !matchError) return false
       }
       if (f.storm) {
         const recs = doneRecordsOf(a)
@@ -1170,8 +1321,122 @@ export function renderDirectedAccountsTab(el, user) {
     return h('div', { style: 'display:inline-flex;align-items:center;gap:4px;' }, valSpan, toggleBtn, cpBtn)
   }
 
+  function recipientCell(a) {
+    const recipient = recipientOf(a)
+    return h(
+      'div',
+      { style: 'display:flex;align-items:center;gap:6px;min-width:120px;' },
+      h('span', {}, recipient.name || 'Chưa giao'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-ghost btn-xs',
+          onclick: () => openAssignDialog(a),
+        },
+        'Đổi',
+      ),
+    )
+  }
+
+  function openAssignDialog(a) {
+    const recipient = recipientOf(a)
+    const combobox = createMemberCombobox({
+      getMembers: () => members,
+      formatLabel: formatMemberLabel,
+      placeholder: 'Gõ tên / mã để tìm người nhận…',
+      widthStyle: 'width:100%;',
+    })
+    if (recipient.id) combobox.setValue(recipient.id)
+
+    const saveBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn-primary',
+        onclick: async () => {
+          const targetUserId = combobox.getValue()
+          if (!targetUserId) return toast('Hãy chọn người nhận.', 'err')
+          saveBtn.disabled = true
+          try {
+            await rpcAuthed('admin_assign_directed_accounts', {
+              p_account_ids: [a.id],
+              p_target_user_id: targetUserId,
+              p_admin_code: user?.code || null,
+            })
+            d.close()
+            await broadcastBoardChanged('accounts')
+            await loadAll()
+            toast(`Đã đổi người nhận của "${a.identifier}".`, 'ok')
+          } catch (err) {
+            toast(err.message, 'err')
+            saveBtn.disabled = false
+          }
+        },
+      },
+      'Lưu',
+    )
+    const d = openDialog(
+      `Đổi người nhận — ${a.identifier}`,
+      h('div', { class: 'form' }, field('Người nhận', combobox.element)),
+      [saveBtn],
+    )
+    d.el.addEventListener('close', () => combobox.destroy(), { once: true })
+  }
+
+  function renderRecipientSummary(list) {
+    const groups = new Map()
+    for (const account of list) {
+      const recipient = recipientOf(account)
+      const key = recipient.id || 'unassigned'
+      const group = groups.get(key) || {
+        id: recipient.id,
+        name: recipient.name || 'Chưa giao',
+        count: 0,
+        locked: 0,
+      }
+      group.count++
+      if (getEffectiveState(account) === 'locked') group.locked++
+      groups.set(key, group)
+    }
+
+    recipientSummary.replaceChildren(
+      ...Array.from(groups.entries()).map(([key, group]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm',
+            style: 'text-align:left;border:1px solid #e2e8f0;background:#fff;',
+            title: `Lọc acc của ${group.name}`,
+            onclick: () => {
+              f.assignState = group.id ? `u:${group.id}` : 'unassigned'
+              assignFilterSel.value = f.assignState
+              page = 1
+              renderTable()
+            },
+          },
+          `${group.name}: ${group.count} acc${group.locked ? ` · ${group.locked} khóa` : ''}`,
+        ),
+      ),
+    )
+  }
+
   function stateCell(a) {
     const effState = getEffectiveState(a)
+    if (effState === 'locked') {
+      const { by, at } = lockInfo(a)
+      return h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:3px;' },
+        tag('Tạm khóa', 'error'),
+        h(
+          'small',
+          { style: 'color:#b91c1c;font-weight:600;font-size:12px;' },
+          `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`,
+        ),
+      )
+    }
     if (effState === 'off') {
       return tag(STATES.off || 'Tắt / Lỗi', 'off')
     }
@@ -1188,18 +1453,24 @@ export function renderDirectedAccountsTab(el, user) {
   }
 
   function progressCell(a) {
-    const doneCount = doneRecordsOf(a).length
+    const runs = runsOf(a)
+    const doneCount = runs.filter((record) => !isErrorRecord(record)).length
     const badges = Array.from({ length: MAX_DAILY_RUNS }, (_, idx) => {
       const runNum = idx + 1
-      const done = idx < doneCount
+      const rec = runs[idx]
+      const isError = rec && isErrorRecord(rec)
+      const done = rec && !isError
       return h(
         'span',
         {
-          style: done
+          title: isError ? `Báo khóa bởi ${lockInfo(a).by || '—'} (không cooldown)` : '',
+          style: isError
+            ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;'
+            : done
             ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:600;background:#dcfce7;color:#166534;'
             : 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;background:#f1f5f9;color:#94a3b8;',
         },
-        done ? `L${runNum} ✓` : `L${runNum}`
+        isError ? `L${runNum} ✗` : done ? `L${runNum} ✓` : `L${runNum}`,
       )
     })
     return h(
@@ -1215,9 +1486,12 @@ export function renderDirectedAccountsTab(el, user) {
 
   function renderTable() {
     selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
-    bulkDeleteBtn.disabled = selectedIds.size === 0 || bulkDeleteBtn.disabled
+    bulkDeleteBtn.disabled =
+  bulkBusy ||
+  selectedIds.size === 0
 
     const shown = applyFilterAndSort(rows)
+    renderRecipientSummary(applyFilterAndSort(rows, true))
     const totalCount = shown.length
     const totalPages = Math.max(1, Math.ceil(totalCount / ACCOUNTS_PER_PAGE))
     if (page > totalPages) page = totalPages
@@ -1262,7 +1536,7 @@ export function renderDirectedAccountsTab(el, user) {
             'tr',
             {},
             h('th', { style: 'width:36px;' }, selectAllCb),
-            ...['Loại', 'Tài khoản', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map(
+            ...['Loại', 'Tài khoản', 'Người nhận', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map(
               (t) => h('th', {}, t)
             )
           )
@@ -1298,6 +1572,7 @@ export function renderDirectedAccountsTab(el, user) {
               h('td', {}, rowCb),
               h('td', {}, typeBadge(a.type)),
               h('td', { class: 'cell-main' }, h('strong', {}, a.identifier)),
+              h('td', {}, recipientCell(a)),
               h('td', {}, totpAndPassCell(a)),
               h('td', {}, stateCell(a)),
               h('td', {}, stormCell),
@@ -1327,13 +1602,21 @@ export function renderDirectedAccountsTab(el, user) {
   async function loadAll() {
     try {
       const [accList, memList] = await Promise.all([
-        rpcAuthed('admin_list_directed_accounts'),
+        rpcAuthed(
+  'admin_list_directed_accounts',
+  { p_date: f.date }
+).catch(() =>
+  rpcAuthed(
+    'admin_list_directed_accounts'
+  )
+),
         rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
       if (!alive) return
       const rawAcc = Array.isArray(accList) ? accList : Array.isArray(accList?.items) ? accList.items : []
       rows = rawAcc
       members = Array.isArray(memList) ? memList : []
+      fillRecipientFilter()
       const validIds = new Set(rows.map((r) => r.id))
       for (const id of [...selectedIds]) {
         if (!validIds.has(id)) selectedIds.delete(id)
