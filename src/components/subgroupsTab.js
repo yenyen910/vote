@@ -128,8 +128,12 @@ export function renderSubgroupsTab(container, user) {
   }
 
   function getMemberDoneKpi(m) {
-    const codeKey = String(m.code || '').trim().toUpperCase()
-    const stat = memberProgressMap[String(m.id)] || (codeKey ? memberProgressMap[codeKey] : null)
+    const idKey = String(m.id ?? m.user_id ?? '').trim().toLowerCase()
+    const codeKey = String(m.code ?? m.user_code ?? '').trim().toUpperCase()
+    const stat =
+      (idKey && memberProgressMap[idKey]) ||
+      (codeKey && memberProgressMap[codeKey]) ||
+      null
     const done = Number(stat?.done_today ?? stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
     const kpi = Number(stat?.member_kpi ?? 0) || 0
     return { done, kpi }
@@ -880,11 +884,11 @@ export function renderSubgroupsTab(container, user) {
             type: 'number',
             min: '0',
             step: '1',
-            value: String(kpi),
             style: 'width:86px;padding:4px 6px;font-size:12px;',
             'aria-label': `KPI mặc định mỗi ngày cho ${m.name}`,
           })
         : null
+      if (memberKpiInput) memberKpiInput.value = String(kpi)
       const saveMemberKpiBtn = canManageMemberKpi
         ? h(
             'button',
@@ -1125,11 +1129,12 @@ export function renderSubgroupsTab(container, user) {
           done_today: Number(row.done_today ?? row.done_count ?? 0) || 0,
           member_kpi: Number(row.member_kpi ?? 0) || 0,
         }
-        if (row.user_id != null) nextMemberProgressMap[String(row.user_id)] = kpiRow
-        if (row.id != null) nextMemberProgressMap[String(row.id)] = kpiRow
-        if (row.user_code) {
-          nextMemberProgressMap[String(row.user_code).trim().toUpperCase()] = kpiRow
+        if (row.user_id != null) {
+          nextMemberProgressMap[String(row.user_id).trim().toLowerCase()] = kpiRow
         }
+        if (row.id != null) nextMemberProgressMap[String(row.id).trim().toLowerCase()] = kpiRow
+        const code = row.user_code ?? row.code
+        if (code) nextMemberProgressMap[String(code).trim().toUpperCase()] = kpiRow
       }
       memberProgressMap = nextMemberProgressMap
 
