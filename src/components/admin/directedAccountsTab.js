@@ -461,6 +461,10 @@ export function renderDirectedAccountsTab(el, user) {
 
   const selectedIds = new Set()
   const selectedAccounts = new Map()
+  const getSelectedAccountRows = () =>
+    [...selectedIds]
+      .map((id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id)))
+      .filter(Boolean)
   const deletingIds = new Set()
   let bulkBusy = false
   const f = { q: '', type: '', state: '', assignState: '', assignee: '', storm: '', sort: 'default', date: vnDateStr(0) }
@@ -784,9 +788,9 @@ loadAll()
     {
       type: 'button',
       class: 'btn btn-outline btn-sm',
-      onclick: () => openAccountKpiDialog([...selectedAccounts.values()], loadAll),
+      onclick: () => openAccountKpiDialog(getSelectedAccountRows(), loadAll),
     },
-    'Đặt KPI acc'
+    'Đặt KPI đã chọn'
   )
 
   const bulkDeleteBtn = h(
@@ -1890,10 +1894,15 @@ loadAll()
                 h(
                   'button',
                   {
+                    type: 'button',
                     class: 'btn btn-ghost btn-sm',
+                    title:
+                      a.daily_kpi_target != null
+                        ? `KPI riêng: ${a.daily_kpi_target}`
+                        : 'Đặt KPI riêng cho acc này',
                     onclick: () => openAccountKpiDialog([a], loadAll),
                   },
-                  'KPI'
+                  a.daily_kpi_target != null ? `KPI: ${a.daily_kpi_target}` : 'KPI'
                 ),
                 h(
                   'button',

@@ -12,6 +12,7 @@ export function renderSubgroupsTab(container, user) {
   let rtTimer = null
   let searchTimer = null
   const isAdmin = user.role === 'admin'
+  const canManageMemberKpi = isAdmin || user.role === 'leader'
   let teams = []
   let members = []
   let totalMembersCount = 0
@@ -28,7 +29,7 @@ export function renderSubgroupsTab(container, user) {
     type: 'number',
     min: '0',
     step: '1',
-    placeholder: 'KPI / ngày',
+    placeholder: 'KPI cá nhân / ngày',
     style: 'width:120px;',
     'aria-label': 'KPI mặc định mỗi ngày',
   })
@@ -126,11 +127,9 @@ export function renderSubgroupsTab(container, user) {
   }
 
   function getMemberDoneKpi(m) {
-    const stat = memberProgressMap[m.id]
-    const sgReport = report.find((r) => r.subgroup_id === m.subgroup_id)
-    const done = Number(stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
-    const kpi =
-      Number(stat?.kpi_target ?? m.daily_kpi_target ?? sgReport?.target_votes ?? m.kpi_votes ?? m.kpi_target ?? 0) || 0
+    const stat = memberProgressMap[String(m.id)]
+    const done = Number(stat?.done_today ?? stat?.done_count ?? m.done_votes ?? m.done_count ?? 0) || 0
+    const kpi = Number(stat?.member_kpi ?? m.daily_kpi_target ?? 0) || 0
     return { done, kpi }
   }
 
@@ -825,7 +824,7 @@ export function renderSubgroupsTab(container, user) {
           'Bỏ chọn'
         )
       : null
-    const bulkKpiBtn = isAdmin
+    const bulkKpiBtn = canManageMemberKpi
       ? h(
           'button',
           {
@@ -846,8 +845,11 @@ export function renderSubgroupsTab(container, user) {
       },
       h('strong', { style: 'font-size:12.5px;' }, `Đã chọn: ${selectedMemberIds.size} thành viên`),
       clearSelectionBtn,
-      isAdmin ? bulkMemberKpiInput : null,
-      bulkKpiBtn
+      canManageMemberKpi ? bulkMemberKpiInput : null,
+      bulkKpiBtn,
+      canManageMemberKpi
+        ? h('span', { class: 'muted', style: 'font-size:12px;' }, 'KPI cá nhân lặp lại mỗi ngày, tách biệt KPI nhóm')
+        : null
     )
 
     const tbody = h('tbody')
@@ -869,7 +871,7 @@ export function renderSubgroupsTab(container, user) {
           renderMemberAssignment()
         },
       })
-      const memberKpiInput = isAdmin
+      const memberKpiInput = canManageMemberKpi
         ? h('input', {
             class: 'input',
             type: 'number',
@@ -880,7 +882,7 @@ export function renderSubgroupsTab(container, user) {
             'aria-label': `KPI mặc định mỗi ngày cho ${m.name}`,
           })
         : null
-      const saveMemberKpiBtn = isAdmin
+      const saveMemberKpiBtn = canManageMemberKpi
         ? h(
             'button',
             {
@@ -961,7 +963,7 @@ export function renderSubgroupsTab(container, user) {
                 style: `width:${pct}%;height:100%;background:${isDone ? '#16a34a' : '#2563eb'};border-radius:999px;`,
               })
             ),
-            isAdmin
+            canManageMemberKpi
               ? h(
                   'div',
                   { style: 'display:flex;align-items:center;gap:5px;margin-top:6px;' },
@@ -1058,8 +1060,17 @@ export function renderSubgroupsTab(container, user) {
             h(
               'tr',
               {},
-              h('th', { style: 'width:36px;' }, selectAllCb),
-              ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Done / KPI', 'Quyền Rà soát', 'Thao tác'].map(
+              h(
+                'th',
+                { style: 'width:64px;' },
+                h(
+                  'label',
+                  { style: 'display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;' },
+                  selectAllCb,
+                  'Tất cả'
+                )
+              ),
+              ...['Thành viên', 'Team lớn', 'Nhóm nhỏ (Subgroup)', 'Done / KPI cá nhân', 'Quyền Rà soát', 'Thao tác'].map(
                 (t) => h('th', {}, t)
               )
             )
@@ -1104,7 +1115,9 @@ export function renderSubgroupsTab(container, user) {
       members = normalized.list
       totalMembersCount = normalized.total
       report = kpiRows || []
-      memberProgressMap = Object.fromEntries((memberRows || []).map((r) => [r.user_id, r]))
+      memberProgressMap = Object.fromEntries(
+        (memberRows || []).map((r) => [String(r.user_id ?? r.id), r])
+      )
 
       rerenderFilteredViews()
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
