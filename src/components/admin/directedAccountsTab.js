@@ -504,6 +504,7 @@ loadAll()
           p_q: f.q || null,
           p_type: f.type || null,
           p_state: f.state || null,
+          p_isassigned: true,
         })
         const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
         const rawTotal = Array.isArray(res)
@@ -1889,6 +1890,7 @@ loadAll()
           p_q: f.q || null,
           p_type: f.type || null,
           p_state: f.state || null,
+          p_isassigned: true,
         }).catch(() =>
           rpcAuthed('admin_list_directed_accounts', {
             p_limit: ACCOUNTS_PER_PAGE,
@@ -1896,6 +1898,7 @@ loadAll()
             p_q: f.q || null,
             p_type: f.type || null,
             p_state: f.state || null,
+            p_isassigned: true,
           })
         ),
         membersLoaded

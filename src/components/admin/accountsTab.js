@@ -294,6 +294,7 @@ export function renderAccountsTab(el, user) {
           p_q: f.q || null,
           p_type: f.type || null,
           p_state: f.state || null,
+          p_isassigned: false,
         })
         const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
         const rawTotal = Array.isArray(res)
@@ -1436,6 +1437,7 @@ results.forEach((r, i) => {
         p_q: f.q || null,
         p_type: f.type || null,
         p_state: f.state || null,
+        p_isassigned: false,
       })
       if (!alive || seq !== requestSeq) return
       const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
