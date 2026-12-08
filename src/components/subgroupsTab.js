@@ -660,7 +660,8 @@ export function renderSubgroupsTab(container, user) {
 
   function renderMemberAssignment() {
     const assignableBase = members.filter((m) => {
-      if (m.role === 'admin' || m.role === 'leader') return false
+      const role = String(m.role || '').trim().toLowerCase()
+      if (role === 'admin' || role === 'leader') return false
       if (selectedTeamFilter !== 'ALL' && m.team_id !== selectedTeamFilter) return false
       return true
     })
@@ -1122,8 +1123,31 @@ export function renderSubgroupsTab(container, user) {
       members = normalized.list
       totalMembersCount = normalized.total
       report = kpiRows || []
+      const progressPayload = typeof memberRows === 'string' ? JSON.parse(memberRows) : memberRows
+      let rawMemberList
+      if (Array.isArray(progressPayload)) {
+        rawMemberList = progressPayload
+      } else if (Array.isArray(progressPayload?.items)) {
+        rawMemberList = progressPayload.items
+      } else if (Array.isArray(progressPayload?.rows)) {
+        rawMemberList = progressPayload.rows
+      } else if (Array.isArray(progressPayload?.data)) {
+        rawMemberList = progressPayload.data
+      } else if (progressPayload == null) {
+        rawMemberList = []
+      } else if (
+        progressPayload.user_id != null ||
+        progressPayload.id != null ||
+        progressPayload.user_code != null ||
+        progressPayload.code != null
+      ) {
+        rawMemberList = [progressPayload]
+      } else {
+        throw new TypeError('Dữ liệu tiến độ KPI thành viên không đúng định dạng.')
+      }
       const nextMemberProgressMap = {}
-      for (const row of Array.isArray(memberRows) ? memberRows : []) {
+      for (const row of rawMemberList) {
+        if (!row || typeof row !== 'object') continue
         const kpiRow = {
           ...row,
           done_today: Number(row.done_today ?? row.done_count ?? 0) || 0,

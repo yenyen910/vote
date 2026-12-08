@@ -8,7 +8,6 @@ import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
-import { openAccountKpiDialog } from './accountKpiDialog.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
@@ -250,10 +249,6 @@ export function renderAccountsTab(el, user) {
 
   const selectedIds = new Set()
   const selectedAccounts = new Map()
-  const getSelectedAccountRows = () =>
-    [...selectedIds]
-      .map((id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id)))
-      .filter(Boolean)
   const deletingIds = new Set()
   const movingIds = new Set()
   let bulkEditBusy = false
@@ -520,16 +515,6 @@ export function renderAccountsTab(el, user) {
     'Sửa đã chọn'
   )
 
-  const bulkKpiBtn = h(
-    'button',
-    {
-      type: 'button',
-      class: 'btn btn-outline btn-sm',
-      onclick: () => openAccountKpiDialog(getSelectedAccountRows(), loadAll),
-    },
-    'Đặt KPI đã chọn'
-  )
-
   const bulkDeleteBtn = h(
     'button',
     {
@@ -555,7 +540,6 @@ export function renderAccountsTab(el, user) {
       selectionLabel,
       bulkMoveBtn,
       bulkEditBtn,
-      bulkKpiBtn,
       bulkDeleteBtn
     ),
     h('span', { class: 'muted', style: 'font-size:12px;' }, 'Chuyển sang Kho Chỉ Định sẽ giữ nguyên cooldown & tiến độ cũ')
@@ -1318,7 +1302,6 @@ results.forEach((r, i) => {
     const bulkActionsDisabled = bulkEditBusy || selectedIds.size === 0
     bulkMoveBtn.disabled = bulkActionsDisabled
     bulkEditBtn.disabled = bulkActionsDisabled
-    bulkKpiBtn.disabled = bulkActionsDisabled
     bulkDeleteBtn.disabled = bulkActionsDisabled
 
     const pageSlice = applyClientStormAndSort(rows)
@@ -1416,19 +1399,6 @@ results.forEach((r, i) => {
                 { class: 'row-actions' },
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'btn btn-ghost btn-sm',
-                    title:
-                      a.daily_kpi_target != null
-                        ? `KPI riêng: ${a.daily_kpi_target}`
-                        : 'Đặt KPI riêng cho acc này',
-                    onclick: () => openAccountKpiDialog([a], loadAll),
-                  },
-                  a.daily_kpi_target != null ? `KPI: ${a.daily_kpi_target}` : 'KPI'
-                ),
                 h(
                   'button',
                   {
