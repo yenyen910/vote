@@ -1,11 +1,72 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
+import { getCode } from '../services/session.js'
 import { onBoardChanged } from '../services/realtime.js'
 import { mountLeaderboardMini } from './leaderboardMini.js'
 import { mountLeaderboardMain } from './leaderboardMain.js'
 import { mountAccountList } from './accountList.js'
 import { mountDirectedWorkBox } from './directedWorkBox.js'
 import { EVENTS } from '../config/constants.js'
+
+function resolveCurrentMember(rawUser) {
+  const candidates = [
+    rawUser,
+    rawUser?.user,
+    rawUser?.member,
+    rawUser?.profile,
+    rawUser?.data,
+    rawUser?.data?.user,
+    rawUser?.data?.member,
+  ]
+
+  let id = null
+  let code = ''
+  for (const item of candidates) {
+    if (!item || typeof item !== 'object') continue
+    if (id == null) id = item.id ?? item.user_id ?? item.member_id ?? null
+    if (!code) code = String(item.code ?? item.user_code ?? item.member_code ?? '').trim().toUpperCase()
+  }
+
+  return { id, code: code || String(getCode() || '').trim().toUpperCase() }
+}
+
+function getUserCandidates(rawUser) {
+  return [
+    rawUser,
+    rawUser?.user,
+    rawUser?.member,
+    rawUser?.profile,
+    rawUser?.data,
+    rawUser?.data?.user,
+    rawUser?.data?.member,
+  ].filter((item) => item && typeof item === 'object')
+}
+
+function isReviewerFlag(value) {
+  return value === true || value === 1 || String(value).trim().toLowerCase() === 'true'
+}
+
+function hasExplicitNonMemberRole(rawUser) {
+  const candidates = getUserCandidates(rawUser)
+  const roles = candidates
+    .map((item) => String(item.role || '').trim().toLowerCase())
+    .filter(Boolean)
+  return (
+    roles.some((role) => role !== 'member') ||
+    candidates.some((item) => isReviewerFlag(item.is_reviewer))
+  )
+}
+
+function isPureMemberUser(rawUser, statusRow) {
+  const roles = [
+    ...getUserCandidates(rawUser).map((item) => String(item.role || '').trim().toLowerCase()),
+    String(statusRow?.role || '').trim().toLowerCase(),
+  ].filter(Boolean)
+  const isReviewer =
+    getUserCandidates(rawUser).some((item) => isReviewerFlag(item.is_reviewer)) ||
+    isReviewerFlag(statusRow?.is_reviewer)
+  return roles.length > 0 && roles.every((role) => role === 'member') && !isReviewer
+}
 
 // Khu làm việc: BXH nhỏ (trái) | BXH chính (giữa) | Tài khoản (phải). Member, Reviewer, Leader và Admin dùng chung.
 export function renderMemberArea(container, user) {
@@ -70,12 +131,13 @@ export function renderMemberArea(container, user) {
       if (force) kpiRefreshPending = true
       return kpiRequest
     }
-    const userId = user?.id ?? user?.user_id
-    const userCode = String(user?.code || '').trim().toUpperCase()
+    if (hasExplicitNonMemberRole(user)) {
+      kpiHost.replaceChildren()
+      return
+    }
+    const { id: userId, code: userCode } = resolveCurrentMember(user)
     if (userId == null && !userCode) {
-      kpiHost.replaceChildren(
-        h('div', { class: 'notice notice-err' }, 'Không xác định được thành viên để tải KPI hôm nay.')
-      )
+      kpiHost.replaceChildren()
       return
     }
 
@@ -100,9 +162,14 @@ export function renderMemberArea(container, user) {
             (userId != null && rowId != null && String(rowId) === String(userId)) ||
             (userCode && rowCode === userCode)
           )
-        })
+        }) || (rows.length === 1 ? rows[0] : null)
+        if (!ownStatus || !isPureMemberUser(user, ownStatus)) {
+          kpiHost.replaceChildren()
+          return
+        }
         const card = renderTodayKpiCard(ownStatus)
         kpiHost.replaceChildren(...(card ? [card] : []))
+        if (accounts.firstElementChild !== kpiHost) accounts.prepend(kpiHost)
       } catch (err) {
         if (!alive) return
         kpiHost.replaceChildren(
@@ -112,7 +179,7 @@ export function renderMemberArea(container, user) {
             'Không tải được KPI hôm nay: ',
             err.message,
             ' ',
-            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: refreshKpiStatus }, 'Thử lại')
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => refreshKpiStatus(true) }, 'Thử lại')
           )
         )
       } finally {
@@ -164,6 +231,7 @@ export function renderMemberArea(container, user) {
       workBoxes.prepend(sharedBox)
       sharedBox.insertAdjacentElement('afterend', directedEl)
     }
+    if (accounts.firstElementChild !== kpiHost) accounts.prepend(kpiHost)
   }
 
   const stopAccountList = mountAccountList(accounts, {

@@ -74,10 +74,7 @@ export function mountAccountList(el, opts = {}) {
     layout.replaceChildren(...baseOrder)
   }
 
-  el.append(
-    h('header', { class: 'col-head' }, h('h2', { class: 'col-title' }, 'Tài khoản của bạn')),
-    layout,
-  )
+  el.append(layout)
   arrangeBoxes()
 
   function updateIdleBadge(isActive) {
