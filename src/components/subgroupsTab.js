@@ -1,6 +1,7 @@
 import { h } from '../utils/dom.js'
 import { rpc, rpcAuthed } from '../services/api.js'
 import { broadcastBoardChanged, onBoardChanged } from '../services/realtime.js'
+import { getCode } from '../services/session.js'
 import { toast } from './toast.js'
 import { openDialog } from './dialog.js'
 
@@ -13,7 +14,6 @@ export function renderSubgroupsTab(container, user) {
   let searchTimer = null
   const isAdmin = user.role === 'admin'
   const canManageMemberKpi = user.role === 'leader'
-  const actorCode = String(user?.code || '').trim() || null
   let teams = []
   let members = []
   let totalMembersCount = 0
@@ -147,6 +147,9 @@ export function renderSubgroupsTab(container, user) {
 
     button.disabled = true
     try {
+      const actorCode = String(getCode() || user?.code || '').trim()
+      if (!actorCode) throw new Error('Không tìm thấy mã đăng nhập hợp lệ.')
+
       const dailyKpi = Math.floor(value)
       await rpcAuthed('admin_set_member_daily_kpi', {
         p_code: actorCode,
