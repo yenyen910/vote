@@ -31,9 +31,20 @@ function copyBtn(value, what) {
 // Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, cá nhân đang đếm ngược + 2FA TOTP
 export function accountCard(
   item,
-  { busy, disableDone = false, onDone, onReportError, onDelete, cooldownText },
+  {
+    busy,
+    disableDone = false,
+    onDone,
+    onReportError,
+    onDelete,
+    cooldownText,
+    showDirectedStatus = false,
+    allowReportAllTypes = false,
+    reportErrorLabel = '⚠ Lỗi',
+  },
 ) {
   const isAlias = item.type === 'alias'
+  const isLocked = Boolean(item.is_locked || String(item.status || '').toLowerCase() === 'locked')
   const badge = item.type
     ? (isAlias ? h('span', { class: 'badge' }, 'Cá nhân') : typeBadge(item.type))
     : h('span', { class: 'badge' }, 'Cá nhân')
@@ -45,7 +56,33 @@ export function accountCard(
       h('div', { class: 'line' },
         badge,
         h('span', { class: 'val', title: item.identifier }, item.identifier),
+        showDirectedStatus
+          ? h(
+              'span',
+              {
+                class: `badge ${isLocked ? 'badge-locked' : 'badge-ready'}`,
+                style: isLocked
+                  ? 'padding:2px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-size:12px;font-weight:700;'
+                  : 'padding:2px 8px;border-radius:999px;background:#dcfce7;color:#166534;font-size:12px;font-weight:700;',
+              },
+              isLocked ? 'Tạm khóa' : 'Sẵn sàng',
+            )
+          : null,
         copyBtn(item.identifier, isAlias ? 'tên gợi nhớ' : 'tài khoản')),
+    )
+  }
+
+  if (showDirectedStatus && isLocked) {
+    rows.push(
+      h(
+        'div',
+        {
+          class: 'lock-meta',
+          style: 'font-size:12px;color:#b91c1c;margin-top:4px;line-height:1.4;',
+        },
+        h('div', {}, h('strong', {}, 'Báo bởi: '), item.reported_by_name || item.error_reported_by_name || 'Thành viên'),
+        h('div', {}, h('strong', {}, 'Lý do: '), item.error_reason || item.error_code || 'Không có lý do'),
+      ),
     )
   }
 
@@ -248,7 +285,11 @@ export function accountCard(
   }
 
   const isCooling = Boolean(cooldownText)
-  const canReportError = item.type === 'gmail' && typeof onReportError === 'function' && !isCooling
+  const canReportError =
+    (allowReportAllTypes || item.type === 'gmail') &&
+    typeof onReportError === 'function' &&
+    !isCooling &&
+    !isLocked
 
   function openReportErrorDialog() {
     const report = async (code, reason, button) => {
@@ -337,22 +378,25 @@ export function accountCard(
 
   const baseBtnStyle = 'height:38px;padding:0 16px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-size:14px;font-weight:600;border-radius:8px;'
 
-  const actions = [
-    h('button', {
-      class: `btn ${isCooling || disableDone ? 'btn-ghost' : 'btn-primary'} acc-done`,
-      type: 'button',
-      disabled: busy || isCooling || disableDone,
-      style: `${baseBtnStyle}flex:1;`,
-      onclick: async () => {
-        if (isCooling || disableDone) return
-        try {
-          await onDone(item.id, getValidSecretToSave())
-          stopOtpTimer()
-        } catch {
-        }
-      },
-    }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
-  ]
+  const actions =
+    showDirectedStatus && isLocked
+      ? []
+      : [
+          h('button', {
+            class: `btn ${isCooling || disableDone ? 'btn-ghost' : 'btn-primary'} acc-done`,
+            type: 'button',
+            disabled: busy || isCooling || disableDone || isLocked,
+            style: `${baseBtnStyle}flex:1;`,
+            onclick: async () => {
+              if (isCooling || disableDone || isLocked) return
+              try {
+                await onDone(item.id, getValidSecretToSave())
+                stopOtpTimer()
+              } catch {
+              }
+            },
+          }, isCooling ? `⏳ Còn ${cooldownText}` : (busy ? 'Đang lưu…' : 'Done')),
+        ]
 
   if (canReportError) {
     actions.push(
@@ -360,10 +404,10 @@ export function accountCard(
         class: 'btn acc-report-err',
         type: 'button',
         disabled: busy,
-        title: 'Báo lỗi mail này cho Admin và tạm khóa',
+        title: allowReportAllTypes ? 'Báo lỗi tài khoản này và tạm khóa' : 'Báo lỗi mail này cho Admin và tạm khóa',
         style: `${baseBtnStyle}flex:0 0 auto;min-width:96px;background:#c83737;color:#ffffff;border:none;`,
         onclick: () => openReportErrorDialog(),
-      }, '⚠ Lỗi'),
+      }, reportErrorLabel),
     )
   }
 
@@ -382,8 +426,10 @@ export function accountCard(
     )
   }
 
-  cardEl = h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''}` },
+  cardEl = h('article', { class: `acc ${isCooling ? 'acc-cooling' : ''} ${isLocked ? 'acc-locked' : ''}`.trim() },
     h('div', { class: 'acc-info' }, ...rows),
-    h('div', { class: 'acc-actions', style: 'display:flex;align-items:stretch;gap:8px;width:100%;' }, ...actions))
+    actions.length
+      ? h('div', { class: 'acc-actions', style: 'display:flex;align-items:stretch;gap:8px;width:100%;' }, ...actions)
+      : null)
   return cardEl
 }

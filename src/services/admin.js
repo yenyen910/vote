@@ -1,4 +1,5 @@
 import { rpcAuthed } from './api.js'
+import { getCode } from './session.js'
 
 const CHUNK = 200
 const chunks = (rows) =>
@@ -65,9 +66,42 @@ export const listAccounts = (dateStr, opts = {}) => {
   })
 }
 
-export const updateAccount = (id, row) => rpcAuthed('admin_update_account', { p_id: id, p_row: row })
+export async function listAccountsPaged({
+  page = 1,
+  pageSize = 100,
+  filterKey = 'ALL',
+  search = '',
+  status = 'ALL',
+  isAssigned = null,
+  date = null,
+  type = 'ALL',
+  assignState = 'ALL',
+} = {}) {
+  return await rpcAuthed('admin_list_accounts_paged', {
+    p_page: page,
+    p_page_size: Math.min(100, Math.max(1, pageSize)),
+    p_filter_key: filterKey,
+    p_search: search,
+    p_status: status,
+    p_is_assigned: isAssigned,
+    p_date: date,
+    p_type: type,
+    p_assign_state: assignState,
+  })
+}
 
-export const deleteAccount = (id) => rpcAuthed('admin_delete_account', { p_id: id })
+export const updateAccount = (id, row, code = null) =>
+  rpcAuthed('admin_update_account', {
+    p_code: code || getCode(),
+    p_id: id,
+    p_row: row,
+  })
+
+export const deleteAccount = (id) =>
+  rpcAuthed('admin_delete_account', {
+    p_code: getCode(),
+    p_id: id,
+  })
 
 // -> { created: số dòng thêm mới, updated: số dòng cập nhật, errors: [{ identifier, error }] }
 export async function importAccounts(rows) {
@@ -92,12 +126,14 @@ export const listDirectedAccounts = (dateStr = null, opts = {}) => {
   } = opts
 
   return rpcAuthed('admin_list_directed_accounts', {
-    ...(dateStr ? { p_date: dateStr } : {}),
+    p_code: getCode(),
+    p_date: dateStr || null,
     p_limit: limit,
     p_offset: offset,
     p_q: q || null,
     p_type: type || null,
     p_state: state || null,
+    p_isassigned: true,
   })
 }
 
@@ -110,7 +146,15 @@ export const assignDirectedAccounts = (accountIds, targetUserId, adminCode = nul
   rpcAuthed('admin_assign_directed_accounts', {
     p_account_ids: accountIds,
     p_target_user_id: targetUserId,
-    p_admin_code: adminCode,
+    p_admin_code: adminCode || getCode(),
+    p_code: adminCode || getCode(),
+  })
+
+export const unassignDirectedAccount = (accountId, adminCode = null) =>
+  rpcAuthed('admin_unassign_directed_account', {
+    p_account_id: accountId,
+    p_admin_code: adminCode || getCode(),
+    p_code: adminCode || getCode(),
   })
 
 export async function createDirectedAccounts(rows) {
@@ -204,4 +248,7 @@ export const checkVoteSession = () => rpcAuthed('check_vote_session')
 export const listSubgroupNames = () => rpcAuthed('admin_list_subgroup_names')
 
 export const moveAccountToDirected = (accountId) =>
-  rpcAuthed('admin_move_account_to_directed', { p_account_id: accountId })
+  rpcAuthed('admin_move_account_to_directed', {
+    p_account_id: accountId,
+    p_code: getCode(),
+  })

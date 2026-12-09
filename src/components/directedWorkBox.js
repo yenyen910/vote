@@ -1,6 +1,7 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
-import { onBoardChanged } from '../services/realtime.js'
+import { completeDirectedAssignment, reportDirectedAccountError } from '../services/member.js'
+import { broadcastBoardChanged, onBoardChanged } from '../services/realtime.js'
 import { getStormStatus } from '../services/storm.js'
 import { accountCard } from './accountCard.js'
 import { promptStormCategories } from './stormCategoryModal.js'
@@ -26,6 +27,10 @@ function dedupeItems(list = []) {
     out.push(item)
   }
   return out
+}
+
+function isLocked(item) {
+  return Boolean(item?.is_locked || String(item?.status || '').toLowerCase() === 'locked')
 }
 
 function collapse2faInCard(cardEl) {
@@ -55,13 +60,16 @@ export function evaluateDirectedState(list = []) {
       shouldCollapseBelowTotal: false,
       availableItems: [],
       cooldownItems: [],
+      lockedItems: [],
     }
   }
 
+  const activeItems = arr.filter((item) => !isLocked(item))
   const availableItems = []
   const cooldownItems = []
+  const lockedItems = arr.filter(isLocked)
 
-  for (const item of arr) {
+  for (const item of activeItems) {
     const cd = Number(item.cooldown_remaining_sec) || 0
     if (cd <= 0) {
       availableItems.push(item)
@@ -83,6 +91,7 @@ export function evaluateDirectedState(list = []) {
     shouldCollapseBelowTotal: allCooldownOver5Min,
     availableItems,
     cooldownItems,
+    lockedItems,
   }
 }
 
@@ -135,6 +144,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
   if (hostEl) hostEl.append(boxEl)
 
   async function handleDone(acc, totpSecret = null) {
+    if (isLocked(acc)) return
     const key = String(acc.assignment_id || acc.id)
     busy.add(key)
     userToggledFrame = false
@@ -144,13 +154,14 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       const awardIds = await promptStormCategories(stormStatus)
       if (!awardIds) return
 
-      await rpcAuthed('member_complete_assignment', {
-        p_assignment_id: acc.assignment_id ?? null,
-        p_account_id: acc.id,
-        p_totp_secret: totpSecret || null,
-        p_award_ids: awardIds,
+      await completeDirectedAssignment({
+        assignmentId: acc.assignment_id ?? null,
+        accountId: acc.id,
+        totpSecret: totpSecret || null,
+        awardIds,
       })
       toast(`Đã hoàn tất acc chỉ định ${acc.identifier || ''}`, 'ok')
+      await broadcastBoardChanged('accounts')
       const nextList = await refresh(true)
       if (typeof opts.onDoneAccount === 'function') {
         await opts.onDoneAccount(acc, nextList)
@@ -164,16 +175,22 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
   }
 
   async function handleReportError(info) {
-    const key = String(info.assignment_id || info.id)
+    const key = String(info.assignment_id || info.id || info.account_id)
+    const accountId = info.account_id || info.id
+    if (!accountId) {
+      toast('Không tìm thấy mã tài khoản để báo lỗi.', 'err')
+      return false
+    }
     busy.add(key)
     render()
     try {
-      await rpcAuthed('member_report_assignment_error', {
-        p_assignment_id: info.assignment_id ?? null,
-        p_account_id: info.id,
-        p_error_code: info.error_code,
-        p_error_reason: info.error_reason,
+      await reportDirectedAccountError({
+        accountId,
+        assignmentId: info.assignment_id ?? null,
+        errorCode: info.error_code,
+        reason: info.error_reason,
       })
+      await broadcastBoardChanged('accounts')
       toast(`Đã báo lỗi ${info.identifier} (${info.error_reason})`, 'ok')
       await refresh(true)
     } catch (err) {
@@ -192,7 +209,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     const currentCooldownSet = new Set()
     for (const acc of items) {
       const token = `${acc.assignment_id || acc.id}`
-      const isCooling = (Number(acc.cooldown_remaining_sec) || 0) > 0
+      const isCooling = !isLocked(acc) && (Number(acc.cooldown_remaining_sec) || 0) > 0
       if (isCooling) {
         currentCooldownSet.add(token)
         if (!prevCooldownSet.has(token)) prevCooldownSet.add(token)
@@ -206,7 +223,9 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     }
     if (hasNewlyFinished) toast('Ở Khung chỉ định đã có acc cooldown xong.', 'ok')
     if (!userToggledFrame && !hasNewlyFinished) {
-      collapsed = items.length > 0 && items.every((acc) => (Number(acc.cooldown_remaining_sec) || 0) > 0)
+      collapsed =
+        items.length > 0 &&
+        items.every((acc) => !isLocked(acc) && (Number(acc.cooldown_remaining_sec) || 0) > 0)
     }
 
     if (!state.visible) {
@@ -238,8 +257,8 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       return
     }
 
-    const readyItems = items.filter((acc) => (Number(acc.cooldown_remaining_sec) || 0) <= 0)
-    const cooldownItems = items.filter((acc) => (Number(acc.cooldown_remaining_sec) || 0) > 0)
+    const readyItems = items.filter((acc) => isLocked(acc) || (Number(acc.cooldown_remaining_sec) || 0) <= 0)
+    const cooldownItems = items.filter((acc) => !isLocked(acc) && (Number(acc.cooldown_remaining_sec) || 0) > 0)
     const nodes = readyItems.map((acc) => {
       const key = String(acc.assignment_id || acc.id)
 
@@ -247,6 +266,9 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
         busy: busy.has(key),
         collapse2fa: default2faCollapsed,
         totpCollapsed: default2faCollapsed,
+        showDirectedStatus: true,
+        allowReportAllTypes: true,
+        reportErrorLabel: 'Báo lỗi',
         onDone: (_id, totpSecret) => handleDone(acc, totpSecret),
         onReportError: (item) => handleReportError(item),
       })
@@ -290,6 +312,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     if (!alive || document.hidden || !items.length) return
     let finishedCooldown = false
     for (const acc of items) {
+      if (isLocked(acc)) continue
       if ((Number(acc.cooldown_remaining_sec) || 0) > 0) {
         acc.cooldown_remaining_sec = Number(acc.cooldown_remaining_sec) - 1
         if (acc.cooldown_remaining_sec <= 0) finishedCooldown = true

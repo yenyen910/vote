@@ -2,6 +2,12 @@ import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
 import { rpcAuthed } from '../../services/api.js'
+import {
+  assignDirectedAccounts,
+  listAccountsPaged,
+  unassignDirectedAccount,
+  updateAccount,
+} from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
 import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
@@ -20,6 +26,13 @@ function normalizeTotpSecret(input) {
   const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
   const candidate = match ? match[1] : raw
   return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
+}
+
+function getTotpUpdate(input) {
+  const raw = String(input ?? '').trim()
+  if (!raw) return { value: '', tooShort: false }
+  const value = normalizeTotpSecret(raw)
+  return value.length >= 8 ? { value, tooShort: false } : { value: null, tooShort: true }
 }
 
 function vnDateStr(offsetDays = 0) {
@@ -62,7 +75,9 @@ function lockInfo(a) {
   const reason = String(
     a?.lock_reason ||
       a?.error_reason ||
+    a?.error_code ||
       r?.error_reason ||
+    r?.error_code ||
       r?.reason ||
       r?.check_note ||
       ''
@@ -74,6 +89,7 @@ function lockInfo(a) {
       r?.reporter_name ||
       a?.locked_by_name ||
       a?.locked_by ||
+      a?.error_reported_by_name ||
       a?.error_reporter_name ||
       a?.reported_by_name ||
       ''
@@ -107,8 +123,8 @@ function getHolderName(a) {
     a?.active_member_name ||
     a?.holder_name ||
     a?.active_assignment_name ||
-    (a?.state === 'assigned' && !a?.assigned_to_user_id && !a?.assigned_id && !a?.isassigned
-      ? a?.assigned_to_name || a?.assigned_to
+    (a?.assigned_to_user_id || a?.assigned_id || a?.assigned_to || a?.state === 'assigned'
+      ? a?.assigned_to_name || a?.recipient_name || a?.assigned_to || a?.assigned_to_code
       : '')
   return String(activeHolder || '').trim()
 }
@@ -121,12 +137,15 @@ function isOffStatus(a) {
 function getEffectiveState(a) {
   if (String(a?.status || '').toLowerCase() === 'locked') return 'locked'
   if (isOffStatus(a)) return 'off'
-  if (a?.state === 'assigned' && !a?.assigned_to_user_id && !a?.assigned_id && !a?.isassigned) {
-    return 'assigned'
-  }
-  if (getHolderName(a)) return 'assigned'
   if (getCooldownRemainingSec(a) > 0) return 'cooldown'
   return 'free'
+}
+
+function isDirectedDoneEligible(a) {
+  return (
+    getEffectiveState(a) === 'free' &&
+    (Boolean(getHolderName(a)) || a?.state === 'assigned')
+  )
 }
 
 function getAssignedFilterState(a) {
@@ -173,7 +192,7 @@ function parseDirectedCsvText(text) {
     .filter(Boolean)
 
   if (!rawLines.length) {
-    return { items: [], errors: ['File CSV trống.'] }
+    return { items: [], errors: ['File CSV trống.'], warnings: [] }
   }
 
   const firstLine = rawLines[0]
@@ -216,6 +235,7 @@ function parseDirectedCsvText(text) {
   const startIdx = hasHeader ? 1 : 0
   const itemMap = new Map()
   const errors = []
+  const warnings = []
 
   for (let i = startIdx; i < rawLines.length; i++) {
     const lineNo = i + 1
@@ -234,7 +254,8 @@ function parseDirectedCsvText(text) {
       continue
     }
 
-    const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
+    const totpUpdate = getTotpUpdate(getCol('totp_secret'))
+    if (totpUpdate.tooShort) warnings.push(`Dòng ${lineNo}: key TOTP quá ngắn; đã bỏ qua key 2FA.`)
 
     const type = (getCol('type') || 'gmail').toLowerCase()
 
@@ -245,20 +266,19 @@ if (!TYPES[type]) {
   continue
 }
 
-itemMap.set(
-  rawIden.toLowerCase(),
-  {
-    type,
-    identifier: rawIden,
-    secret_ref: rawSecret,
-    totp_secret: cleanTotp || null,
-  }
-)
+const item = {
+  type,
+  identifier: rawIden,
+  secret_ref: rawSecret,
+}
+if (headerMap.totp_secret != null && !totpUpdate.tooShort) item.totp_secret = totpUpdate.value
+itemMap.set(rawIden.toLowerCase(), item)
   }
 
   return {
   items: [...itemMap.values()],
   errors,
+  warnings,
 }
 }
 
@@ -453,6 +473,7 @@ export function renderDirectedAccountsTab(el, user) {
   let members = []
   let page = 1
   let dbTotalCount = 0
+  let dbTotalPages = 1
   let assigneeSummary = []
   let defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
@@ -465,7 +486,7 @@ export function renderDirectedAccountsTab(el, user) {
   const deletingIds = new Set()
   let bulkBusy = false
   let doneBusy = false
-  const f = { q: '', type: '', state: '', assignState: '', assignee: '', storm: '', sort: 'default', date: vnDateStr(0) }
+  const f = { q: '', type: '', state: '', assignState: '', assignee: '', storm: '', sort: 'default', date: null }
 function recipientOf(a) {
   const rawId = a?.assigned_to_user_id || a?.assigned_id
   const id = rawId ? String(rawId) : ''
@@ -476,7 +497,7 @@ function recipientOf(a) {
 
   return {
     id,
-    name: a?.recipient_name || m?.name || m?.code || a?.assigned_to_name || '',
+    name: a?.assigned_to_name || a?.recipient_name || a?.assigned_to || m?.name || m?.code || a?.assigned_to_code || '',
   }
 }
   const dateBar = h('div', {
@@ -488,7 +509,7 @@ function recipientOf(a) {
     type: 'date',
     class: 'input',
     style: 'width:auto;',
-    value: f.date,
+    value: f.date || '',
     'aria-label': 'Chọn ngày xem lịch sử',
     onchange: () => {
       if (!datePicker.value) return
@@ -511,6 +532,7 @@ loadAll()
 
       while (total == null || offset < total) {
         const res = await rpcAuthed('admin_list_directed_accounts', {
+          p_code: user?.code || null,
           p_date: f.date,
           p_limit: exportLimit,
           p_offset: offset,
@@ -534,7 +556,7 @@ loadAll()
         offset += exportLimit
       }
 
-      const shown = applyFilterAndSort(allRows)
+      const shown = applyFilterAndSort(allRows, true)
       if (!shown.length) {
         return toast('Không có dữ liệu acc chỉ định để xuất CSV.', 'err')
       }
@@ -556,18 +578,16 @@ loadAll()
         const cdSec = getCooldownRemainingSec(a)
         const lockedBy = lockInfo(a).by
         const stateText =
-          effState === 'assigned'
-            ? `Đang làm: ${getHolderName(a)}`
-            : effState === 'cooldown'
-              ? `Cooldown (${cdSec}s)`
-              : effState === 'locked'
-                ? `Tạm khóa${lockedBy ? ` (báo bởi ${lockedBy})` : ''}`
-                : effState === 'off'
-                  ? STATES.off || 'Tắt / Lỗi'
-                  : STATES.free || 'Sẵn sàng'
+          effState === 'cooldown'
+            ? `Cooldown (${cdSec}s)`
+            : effState === 'locked'
+              ? `Tạm khóa${lockedBy ? ` (báo bởi ${lockedBy})` : ''}`
+              : effState === 'off'
+                ? STATES.off || 'Tắt / Lỗi'
+                : STATES.free || 'Sẵn sàng'
         lines.push(
           [
-            fullDateLabel(f.date),
+            f.date ? fullDateLabel(f.date) : 'Tất cả ngày',
             TYPES[a.type] || a.type || '',
             a.identifier || '',
             a.secret_ref || '',
@@ -584,7 +604,7 @@ loadAll()
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `kho_acc_chi_dinh_${f.date}.csv`
+      link.download = `kho_acc_chi_dinh_${f.date || 'tat_ca_ngay'}.csv`
       document.body.append(link)
       link.click()
       link.remove()
@@ -599,11 +619,28 @@ loadAll()
 
   function renderDateBar() {
     const today = vnDateStr(0)
-    datePicker.value = f.date
+    datePicker.value = f.date || ''
     dateBar.replaceChildren(
       h(
         'div',
         { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `btn btn-sm ${!f.date ? 'btn-primary' : 'btn-ghost'}`,
+            onclick: () => {
+              if (!f.date) return
+              f.date = null
+              f.storm = ''
+              page = 1
+              renderDateBar()
+              stormSelect.value = ''
+              loadAll()
+            },
+          },
+          'Tất cả ngày'
+        ),
         h(
           'button',
           {
@@ -639,7 +676,7 @@ loadAll()
   const search = h('input', {
     type: 'search',
     class: 'input',
-    placeholder: 'Tìm identifier, mật khẩu, key 2FA hoặc người nhận…',
+    placeholder: 'Tìm identifier hoặc người nhận…',
     style: 'min-width:200px;',
     oninput: () => {
       f.q = search.value.trim().toLowerCase()
@@ -678,7 +715,8 @@ loadAll()
       },
     },
     h('option', { value: '' }, 'Mọi trạng thái'),
-    ...Object.entries(STATES).map(([v, l]) => h('option', { value: v }, l)),
+    h('option', { value: 'free' }, 'Sẵn sàng'),
+    h('option', { value: 'cooldown' }, 'Cooldown'),
     h('option', { value: 'locked' }, 'Tạm khóa')
   )
 
@@ -691,7 +729,7 @@ loadAll()
         f.assignState = assignFilterSel.value
         f.assignee = ''
         page = 1
-        renderTable()
+        loadAll()
       },
     },
     h('option', { value: '' }, 'Tất cả (Đã giao / Chưa giao)'),
@@ -860,8 +898,7 @@ loadAll()
       type: 'button',
       class: 'btn btn-ghost btn-sm',
       onclick: () => {
-        const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
-        if (page >= totalPages) return
+        if (page >= dbTotalPages) return
         page += 1
         loadAll()
       },
@@ -950,19 +987,17 @@ loadAll()
     }
 
     const updateResults = await Promise.allSettled(
-      toUpdate.map(([old, item]) =>
-        rpcAuthed('admin_update_account', {
-          p_id: old.id,
-          p_row: {
-            type: item.type,
-            identifier: item.identifier,
-            secret_ref: item.secret_ref,
-            totp_secret: item.totp_secret || null,
-            status: old.status ?? 'available',
-            cooldown_hours: String(old.cooldown_hours ?? defaultHours),
-          },
-        }),
-      ),
+      toUpdate.map(([old, item]) => {
+        const row = {
+          type: item.type,
+          identifier: item.identifier,
+          secret_ref: item.secret_ref,
+          status: old.status ?? 'available',
+          cooldown_hours: String(old.cooldown_hours ?? defaultHours),
+        }
+        if (Object.prototype.hasOwnProperty.call(item, 'totp_secret')) row.totp_secret = item.totp_secret
+        return updateAccount(old.id, row, user?.code || null)
+      }),
     )
     const failed = updateResults.filter((result) => result.status === 'rejected').length
 
@@ -978,13 +1013,14 @@ loadAll()
     if (!fl) return
     try {
       const text = await fl.text()
-      const { items, errors } = parseDirectedCsvText(text)
+      const { items, errors, warnings } = parseDirectedCsvText(text)
       if (!items.length) {
-        return toast(errors[0] || 'Không có dòng hợp lệ (cần đủ tài khoản và mật khẩu).', 'err')
+        return toast(errors[0] || warnings[0] || 'Không có dòng hợp lệ (cần đủ tài khoản và mật khẩu).', 'err')
       }
       const r = await importDirectedRows(items)
       const extra = []
       if (errors.length) extra.push(`bỏ qua ${errors.length} dòng lỗi`)
+      if (warnings.length) extra.push(`bỏ qua ${warnings.length} key TOTP quá ngắn`)
       if (r.failed) extra.push(`${r.failed} acc cập nhật lỗi`)
 
       toast(
@@ -1080,7 +1116,7 @@ loadAll()
         onclick: async () => {
           const idenVal = identifier.value.trim()
           const passVal = secret.value.trim()
-          const cleanTotp = normalizeTotpSecret(totpSecret.value)
+          const totpUpdate = getTotpUpdate(totpSecret.value)
 
           if (!idenVal) return toast('Vui lòng nhập tài khoản (identifier).', 'err')
           if (!passVal) return toast('Bắt buộc nhập mật khẩu (secret_ref).', 'err')
@@ -1090,57 +1126,51 @@ loadAll()
           try {
             const chosenAssigneeId = assigneeCombobox.getValue()
             if (item?.id) {
-              await rpcAuthed('admin_update_account', {
-                p_id: item.id,
-                p_row: {
-                  type: typeSel.value,
-                  identifier: idenVal,
-                  secret_ref: passVal,
-                  totp_secret: cleanTotp || null,
-                  status: statusSel.value,
-                  cooldown_hours: String(hours.value),
-                },
-              })
+              const row = {
+                type: typeSel.value,
+                identifier: idenVal,
+                secret_ref: passVal,
+                status: statusSel.value,
+                cooldown_hours: String(hours.value),
+              }
+              if (!totpUpdate.tooShort) row.totp_secret = totpUpdate.value
+              if (String(item.status || '').toLowerCase() === 'locked' && statusSel.value !== 'locked') {
+                row.clear_error = true
+              }
+              await updateAccount(item.id, row, user?.code || null)
 
               if (chosenAssigneeId && chosenAssigneeId !== initialAssigneeId) {
-                await rpcAuthed('admin_assign_directed_accounts', {
-                  p_account_ids: [item.id],
-                  p_target_user_id: chosenAssigneeId,
-                  p_admin_code: user?.code || null,
-                })
+                await assignDirectedAccounts([item.id], chosenAssigneeId, user?.code || null)
               } else if (!chosenAssigneeId && unassignChecked && (initialAssigneeId || initialRecipient)) {
-                await rpcAuthed('admin_unassign_directed_account', {
-                  p_account_id: item.id,
-                  p_admin_code: user?.code || null,
-                })
+                await unassignDirectedAccount(item.id, user?.code || null)
               }
 
-              toast('Đã cập nhật acc chỉ định.', 'ok')
+              toast(totpUpdate.tooShort ? 'Đã cập nhật acc chỉ định; key TOTP quá ngắn nên được bỏ qua.' : 'Đã cập nhật acc chỉ định.', totpUpdate.tooShort ? 'err' : 'ok')
             } else {
+              const newItem = {
+                type: typeSel.value,
+                identifier: idenVal,
+                secret_ref: passVal,
+              }
+              if (!totpUpdate.tooShort) newItem.totp_secret = totpUpdate.value || null
               await rpcAuthed('admin_create_directed_accounts', {
-                p_items: [
-                  {
-                    type: typeSel.value,
-                    identifier: idenVal,
-                    secret_ref: passVal,
-                    totp_secret: cleanTotp || null,
-                  },
-                ],
+                p_items: [newItem],
               })
               if (chosenAssigneeId) {
-                const refreshed = await rpcAuthed('admin_list_directed_accounts')
-                const created = (Array.isArray(refreshed) ? refreshed : []).find(
-                  (r) => (r.identifier || '').toLowerCase() === idenVal.toLowerCase()
+                const refreshed = await listAccountsPaged({
+                  page: 1,
+                  pageSize: ACCOUNTS_PER_PAGE,
+                  search: idenVal,
+                  isAssigned: true,
+                })
+                const created = (refreshed?.items || []).find(
+                  (r) => (r.identifier || '').toLowerCase() === idenVal.toLowerCase(),
                 )
                 if (created?.id) {
-                  await rpcAuthed('admin_assign_directed_accounts', {
-                    p_account_ids: [created.id],
-                    p_target_user_id: chosenAssigneeId,
-                    p_admin_code: user?.code || null,
-                  })
+                  await assignDirectedAccounts([created.id], chosenAssigneeId, user?.code || null)
                 }
               }
-              toast('Đã thêm acc chỉ định.', 'ok')
+              toast(totpUpdate.tooShort ? 'Đã thêm acc chỉ định; key TOTP quá ngắn nên được bỏ qua.' : 'Đã thêm acc chỉ định.', totpUpdate.tooShort ? 'err' : 'ok')
             }
             await broadcastBoardChanged('accounts')
             d.close()
@@ -1229,7 +1259,7 @@ loadAll()
     })
 
     openDialog(
-      `Chi tiết ngày ${shortDateLabel(f.date)} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
+      `Chi tiết ${f.date ? `ngày ${shortDateLabel(f.date)}` : 'mọi ngày'} — ${a.identifier} (${recs.length}/${MAX_DAILY_RUNS})`,
       h(
         'div',
         { class: 'table-wrap' },
@@ -1253,11 +1283,7 @@ loadAll()
     bulkBusy = true
     renderTable()
     try {
-      await rpcAuthed('admin_assign_directed_accounts', {
-        p_account_ids: ids,
-        p_target_user_id: targetUserId,
-        p_admin_code: user?.code || null,
-      })
+      await assignDirectedAccounts(ids, targetUserId, user?.code || null)
       selectedIds.clear()
       selectedAccounts.clear()
       memberCombobox.setValue('')
@@ -1335,7 +1361,7 @@ loadAll()
   function getSelectedReadyDirectedAccounts() {
     return [...selectedIds]
       .map((id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id)))
-      .filter((account) => account && getEffectiveState(account) === 'assigned')
+      .filter((account) => account && isDirectedDoneEligible(account))
   }
 
   async function handleBulkDone() {
@@ -1392,14 +1418,22 @@ loadAll()
     }
   }
 
-  function applyFilterAndSort(source, skipRecipient = false) {
+  function applyFilterAndSort(source, includeAssignmentFilters = false) {
     const filtered = source.filter((a) => {
-      if (f.assignee && (recipientOf(a).name || 'Chưa giao') !== f.assignee) return false
-      if (f.assignState && !skipRecipient) {
-        if (f.assignState.startsWith('u:')) {
-          if (recipientOf(a).id !== f.assignState.slice(2)) return false
-        } else if (getAssignedFilterState(a) !== f.assignState) {
-          return false
+      if (includeAssignmentFilters) {
+        if (f.assignee) {
+          if (f.assignee === '__UNASSIGNED__') {
+            if (getAssignedFilterState(a) !== 'unassigned') return false
+          } else if ((recipientOf(a).name || 'Chưa giao') !== f.assignee) {
+            return false
+          }
+        }
+        if (f.assignState) {
+          if (f.assignState.startsWith('u:')) {
+            if (recipientOf(a).id !== f.assignState.slice(2)) return false
+          } else if (getAssignedFilterState(a) !== f.assignState) {
+            return false
+          }
         }
       }
       if (f.storm) {
@@ -1506,11 +1540,7 @@ loadAll()
           if (!targetUserId) return toast('Hãy chọn người nhận.', 'err')
           saveBtn.disabled = true
           try {
-            await rpcAuthed('admin_assign_directed_accounts', {
-              p_account_ids: [a.id],
-              p_target_user_id: targetUserId,
-              p_admin_code: user?.code || null,
-            })
+            await assignDirectedAccounts([a.id], targetUserId, user?.code || null)
             d.close()
             await broadcastBoardChanged('accounts')
             await loadAll()
@@ -1646,11 +1676,18 @@ loadAll()
             return toast('Hãy chọn người nhận hoặc bấm "Bỏ giao".', 'err')
           }
 
+          const totpUpdate = updateTotp ? getTotpUpdate(totpInput.value) : null
+          const shouldUpdateTotp = Boolean(updateTotp && !totpUpdate.tooShort)
+          if (updateTotp && totpUpdate.tooShort &&
+              !updateType && !updateStatus && !updateCooldown && !updateRecipient) {
+            return toast('Key TOTP quá ngắn; không có trường hợp lệ nào khác để cập nhật.', 'err')
+          }
+
           const rowPatch = {}
           if (updateType) rowPatch.type = typeSel.value
           if (updateStatus) rowPatch.status = statusSel.value
           if (updateCooldown) rowPatch.cooldown_hours = String(cooldownInput.value)
-          if (updateTotp) rowPatch.totp_secret = normalizeTotpSecret(totpInput.value) || null
+          if (shouldUpdateTotp) rowPatch.totp_secret = totpUpdate.value
 
           bulkBusy = true
           saveBtn.disabled = true
@@ -1664,21 +1701,22 @@ loadAll()
                 if (!account) {
                   throw new Error(`Không tìm thấy tài khoản ${id} trong danh sách đã tải.`)
                 }
-                if (Object.keys(rowPatch).length) {
-                  await rpcAuthed('admin_update_account', { p_id: id, p_row: rowPatch })
+                const accountPatch = { ...rowPatch }
+                if (
+                  updateStatus &&
+                  String(account.status || '').toLowerCase() === 'locked' &&
+                  statusSel.value !== 'locked'
+                ) {
+                  accountPatch.clear_error = true
+                }
+                if (Object.keys(accountPatch).length) {
+                  await updateAccount(id, accountPatch, user?.code || null)
                 }
                 if (updateRecipient) {
                   if (targetUserId) {
-                    await rpcAuthed('admin_assign_directed_accounts', {
-                      p_account_ids: [id],
-                      p_target_user_id: targetUserId,
-                      p_admin_code: user?.code || null,
-                    })
+                    await assignDirectedAccounts([id], targetUserId, user?.code || null)
                   } else {
-                    await rpcAuthed('admin_unassign_directed_account', {
-                      p_account_id: id,
-                      p_admin_code: user?.code || null,
-                    })
+                    await unassignDirectedAccount(id, user?.code || null)
                   }
                 }
               }),
@@ -1700,9 +1738,10 @@ loadAll()
             const failedNote = failedResults.length
               ? ` (${failedResults.length} lỗi${failedResults[0].reason?.message ? `: ${failedResults[0].reason.message}` : ''})`
               : ''
+            const totpNotice = updateTotp && totpUpdate.tooShort ? '; key TOTP quá ngắn nên được bỏ qua' : ''
             toast(
-              `Đã cập nhật ${successfulIds.size}/${ids.length} tài khoản${failedNote}.`,
-              failedResults.length ? 'err' : 'ok',
+              `Đã cập nhật ${successfulIds.size}/${ids.length} tài khoản${failedNote}${totpNotice}.`,
+              failedResults.length || (updateTotp && totpUpdate.tooShort) ? 'err' : 'ok',
             )
           } catch (err) {
             toast(err.message, 'err')
@@ -1743,11 +1782,12 @@ loadAll()
     }
 
     const chips = summaryList.map((entry) => {
-      const name = entry.assignee || 'Chưa giao'
+      const name = entry.label || entry.assignee || 'Chưa giao'
+      const key = entry.key || (name === 'Chưa giao' ? '__UNASSIGNED__' : name)
       const total = Number(entry.total) || 0
       const locked = Number(entry.locked) || 0
       const label = locked > 0 ? `${name}: ${total} acc · ${locked} khóa` : `${name}: ${total} acc`
-      const isActive = f.assignee === name
+      const isActive = f.assignee === key
 
       return h(
         'button',
@@ -1756,7 +1796,7 @@ loadAll()
           class: `btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`,
           style: 'border:1px solid #cbd5e1;border-radius:8px;font-weight:600;',
           onclick: () => {
-            f.assignee = isActive ? '' : name
+            f.assignee = isActive ? '' : key
             f.assignState = ''
             assignFilterSel.value = ''
             page = 1
@@ -1776,26 +1816,34 @@ loadAll()
       const { by, at, reason } = lockInfo(a)
       return h(
         'div',
-        { style: 'display:flex;flex-direction:column;gap:3px;' },
-        tag('Tạm khóa', 'error'),
+        {},
         h(
-          'small',
-          { style: 'color:#b91c1c;font-weight:600;font-size:12px;' },
-          `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`,
+          'span',
+          {
+            style:
+              'display:inline-block;padding:2px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-size:12px;font-weight:700;',
+          },
+          'Tạm khóa'
         ),
         h(
-          'small',
-          { style: 'color:#7f1d1d;font-size:11.5px;max-width:240px;white-space:normal;word-break:break-word;' },
-          `Lý do: ${reason || 'Chưa ghi lý do'}`,
+          'div',
+          {
+            class: 'muted',
+            style: 'font-size:11px;margin-top:2px;color:#dc2626;',
+          },
+          `Báo bởi: ${by || '—'}${at ? ` · ${formatTimeVN(at)}` : ''}`
         ),
+        h(
+          'div',
+          {
+            style: 'font-size:11px;margin-top:2px;color:#7f1d1d;max-width:240px;white-space:normal;word-break:break-word;',
+          },
+          `Lý do: ${reason || 'Chưa ghi lý do'}`
+        )
       )
     }
     if (effState === 'off') {
       return tag(STATES.off || 'Tắt / Lỗi', 'off')
-    }
-    if (effState === 'assigned') {
-      const holder = getHolderName(a)
-      return tag(holder ? `Đang làm: ${holder}` : (STATES.assigned || 'Đang làm'), 'assigned')
     }
     if (effState === 'cooldown' && a.available_at) {
       const t = tag(countdownClock(a.available_at) || STATES.cooldown || 'Cooldown', 'cooldown')
@@ -1849,10 +1897,9 @@ loadAll()
 
     const pageSlice = applyFilterAndSort(rows)
     renderAssigneeBadges(assigneeSummary)
-    const totalPages = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
-    if (page > totalPages) page = totalPages
-    const startIdx = dbTotalCount === 0 ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
-    const endIdx = Math.min(dbTotalCount, startIdx - 1 + pageSlice.length)
+    if (page > dbTotalPages) page = dbTotalPages
+    const startIdx = dbTotalCount === 0 || !pageSlice.length ? 0 : (page - 1) * ACCOUNTS_PER_PAGE + 1
+    const endIdx = pageSlice.length ? Math.min(dbTotalCount, startIdx + pageSlice.length - 1) : 0
 
     const totalDonePage = pageSlice.reduce((s, a) => s + doneRecordsOf(a).length, 0)
     const totalStormPage = pageSlice.reduce(
@@ -1860,11 +1907,11 @@ loadAll()
       0
     )
 
-    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${dbTotalCount} tài khoản (Trang ${page}/${totalPages}).`
-    summaryRight.textContent = `Trang này (${shortDateLabel(f.date)}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
-    pageInfoSpan.textContent = `Trang ${page} / ${totalPages}`
+    summaryLeft.textContent = `Hiển thị ${startIdx}–${endIdx} / ${dbTotalCount} tài khoản (Trang ${page}/${dbTotalPages}).`
+    summaryRight.textContent = `Trang này (${f.date ? shortDateLabel(f.date) : 'Tất cả ngày'}): ${totalDonePage} lượt Done (${totalStormPage} lượt giờ Bão ⚡)`
+    pageInfoSpan.textContent = `Trang ${page} / ${dbTotalPages}`
     prevPageBtn.disabled = page <= 1
-    nextPageBtn.disabled = page >= totalPages
+    nextPageBtn.disabled = page >= dbTotalPages
 
     const allChecked = pageSlice.length > 0 && pageSlice.every((a) => selectedIds.has(a.id))
     const someChecked = pageSlice.some((a) => selectedIds.has(a.id))
@@ -1901,7 +1948,7 @@ loadAll()
             'tr',
             {},
             h('th', { style: 'width:36px;' }, selectAllCb),
-            ...['Loại', 'Tài khoản', 'Người nhận', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', `Tiến độ ngày ${shortDateLabel(f.date)}`, ''].map(
+            ...['Loại', 'Tài khoản', 'Người nhận', 'Key 2FA', 'Trạng thái', 'Khung Bão Vote', f.date ? `Tiến độ ngày ${shortDateLabel(f.date)}` : 'Tiến độ', ''].map(
               (t) => h('th', {}, t)
             )
           )
@@ -1953,7 +2000,7 @@ loadAll()
                 { class: 'row-actions' },
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
-                ...(getEffectiveState(a) === 'assigned'
+                ...(isDirectedDoneEligible(a)
                   ? [h('button', {
                       type: 'button',
                       class: 'btn btn-primary btn-sm',
@@ -1981,47 +2028,47 @@ loadAll()
 
   async function loadAll() {
     const seq = ++requestSeq
-    const offset = (page - 1) * ACCOUNTS_PER_PAGE
+    const selectedMember = f.assignState.startsWith('u:')
+      ? members.find((member) => String(member.id) === f.assignState.slice(2))
+      : null
+    const filterKey =
+      f.assignee ||
+      (f.assignState === 'unassigned'
+        ? '__UNASSIGNED__'
+        : selectedMember
+          ? selectedMember.name || selectedMember.code || 'ALL'
+          : 'ALL')
     try {
       const [accList, memList] = await Promise.all([
-        rpcAuthed('admin_list_directed_accounts', {
-          p_date: f.date,
-          p_limit: ACCOUNTS_PER_PAGE,
-          p_offset: offset,
-          p_q: f.q || null,
-          p_type: f.type || null,
-          p_state: f.state || null,
-          p_isassigned: true,
-        }).catch(() =>
-          rpcAuthed('admin_list_directed_accounts', {
-            p_date: f.date,
-            p_limit: ACCOUNTS_PER_PAGE,
-            p_offset: offset,
-            p_q: f.q || null,
-            p_type: f.type || null,
-            p_state: f.state || null,
-            p_isassigned: true,
-          })
-        ),
+        listAccountsPaged({
+          page,
+          pageSize: ACCOUNTS_PER_PAGE,
+          filterKey,
+          search: f.q,
+          status: ({ free: 'READY', cooldown: 'COOLDOWN', locked: 'LOCKED' })[f.state] || 'ALL',
+          isAssigned: true,
+          date: f.date,
+          type: f.type || 'ALL',
+          assignState:
+            f.assignState === 'unassigned'
+              ? 'UNASSIGNED'
+              : f.assignState === 'assigned' || selectedMember
+                ? 'ASSIGNED'
+                : 'ALL',
+        }),
         membersLoaded
           ? Promise.resolve(members)
           : rpcAuthed('admin_list_assignable_members').catch(() => []),
       ])
       if (!alive || seq !== requestSeq) return
       const rawAcc = Array.isArray(accList) ? accList : (accList?.items || accList?.rows || [])
-      assigneeSummary = Array.isArray(accList?.assignee_summary) ? accList.assignee_summary : []
+      const quickFilters = Array.isArray(accList?.quick_filters) ? accList.quick_filters : []
+      assigneeSummary = quickFilters
       rows = rawAcc
-      const rawTotal = Array.isArray(accList)
-        ? rawAcc[0]?.total_count
-        : (accList?.total_count ?? accList?.total)
-      const parsedTotal = Number(rawTotal)
-      dbTotalCount =
-        rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
-          ? parsedTotal
-          : rawAcc.length
-      const maxPage = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
-      if (page > maxPage) {
-        page = maxPage
+      dbTotalCount = Math.max(0, Number(accList?.total) || 0)
+      dbTotalPages = Math.max(1, Number(accList?.total_pages) || 1)
+      if (page > dbTotalPages) {
+        page = dbTotalPages
         loadAll()
         return
       }

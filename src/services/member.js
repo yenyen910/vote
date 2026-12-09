@@ -15,7 +15,13 @@ async function attachNextAvailable(state, type = 'all') {
 }
 
 export const getMyAccounts = async (type = 'all') =>
-  attachNextAvailable(await rpcAuthed('get_my_accounts', { p_type: type }), type)
+  attachNextAvailable(
+    await rpcAuthed('get_my_accounts', {
+      p_code: getCode(),
+      p_type: type,
+    }),
+    type,
+  )
 
 export const startSession = async (type = 'all') =>
   attachNextAvailable(await rpcAuthed('start_session', { p_type: type }), type)
@@ -49,6 +55,7 @@ export const completeDirectedAssignment = ({
 } = {}) => {
   const awards = Array.isArray(awardIds) && awardIds.length ? awardIds : getSelectedStormAwards()
   return rpcAuthed('member_complete_assignment', {
+    p_code: getCode(),
     p_assignment_id: assignmentId,
     p_account_id: accountId,
     p_totp_secret: totpSecret || null,
@@ -56,9 +63,25 @@ export const completeDirectedAssignment = ({
   })
 }
 
+export async function reportDirectedAccountError({
+  accountId,
+  assignmentId = null,
+  errorCode = null,
+  reason = '',
+}) {
+  return await rpcAuthed('member_report_assignment_error', {
+    p_code: getCode(),
+    p_account_id: accountId,
+    p_assignment_id: assignmentId,
+    p_error_code: errorCode || null,
+    p_error_reason: reason || null,
+  })
+}
+
 export const reportMailError = async (accountId, reason, errorCode, type = 'all') =>
   attachNextAvailable(
     await rpcAuthed('report_mail_error', {
+      p_code: getCode(),
       p_account_id: accountId,
       p_reason: reason || null,
       p_error_code: errorCode || null,

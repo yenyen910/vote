@@ -2,6 +2,7 @@ import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
 import { rpcAuthed } from '../../services/api.js'
+import { updateAccount } from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
 import { DEFAULT_COOLDOWN_HOURS, COOLDOWN_PRESETS, TYPES, STATES, ACCOUNT_STATUS } from '../../config/constants.js'
 import { toast } from '../toast.js'
@@ -20,6 +21,13 @@ function normalizeTotpSecret(input) {
   const match = raw.match(/[?&]secret=([A-Za-z2-7]+)/i)
   const candidate = match ? match[1] : raw
   return candidate.toUpperCase().replace(/[^A-Z2-7]/g, '')
+}
+
+function getTotpUpdate(input) {
+  const raw = String(input ?? '').trim()
+  if (!raw) return { value: '', tooShort: false }
+  const value = normalizeTotpSecret(raw)
+  return value.length >= 8 ? { value, tooShort: false } : { value: null, tooShort: true }
 }
 
 function vnDateStr(offsetDays = 0) {
@@ -62,7 +70,9 @@ function lockInfo(a) {
   const reason = String(
     a?.lock_reason ||
       a?.error_reason ||
+      a?.error_code ||
       r?.error_reason ||
+      r?.error_code ||
       r?.reason ||
       r?.check_note ||
       ''
@@ -71,6 +81,8 @@ function lockInfo(a) {
   return {
     by: String(
       r?.member_name ||
+      a?.reported_by_name ||
+      a?.error_reported_by_name ||
         a?.locked_by_name ||
         a?.locked_by ||
         ''
@@ -154,7 +166,7 @@ function parseAccountsCsvText(text) {
     .filter(Boolean)
 
   if (!rawLines.length) {
-    return { items: [], errors: ['File CSV trống.'] }
+    return { items: [], errors: ['File CSV trống.'], warnings: [] }
   }
 
   const firstLine = rawLines[0]
@@ -197,6 +209,7 @@ function parseAccountsCsvText(text) {
   const startIdx = hasHeader ? 1 : 0
   const items = []
   const errors = []
+  const warnings = []
   const seen = new Set()
 
   for (let i = startIdx; i < rawLines.length; i++) {
@@ -227,17 +240,20 @@ if (seen.has(key)) {
 seen.add(key)
 
 const rawSecret = getCol('secret_ref')
-const cleanTotp = normalizeTotpSecret(getCol('totp_secret'))
+const rawTotp = getCol('totp_secret')
+const totpUpdate = getTotpUpdate(rawTotp)
+if (totpUpdate.tooShort) warnings.push(`Dòng ${lineNo}: key TOTP quá ngắn; đã bỏ qua key 2FA.`)
 
-items.push({
+const item = {
   type,
   identifier: rawIden,
   secret_ref: rawSecret || null,
-  totp_secret: cleanTotp || null,
-})
+}
+if (headerMap.totp_secret != null && !totpUpdate.tooShort) item.totp_secret = totpUpdate.value
+items.push(item)
   }
 
-  return { items, errors }
+  return { items, errors, warnings }
 }
 
 export function renderAccountsTab(el, user) {
@@ -656,17 +672,17 @@ export function renderAccountsTab(el, user) {
     if (!fl) return
     try {
       const text = await fl.text()
-      const { items, errors } = parseAccountsCsvText(text)
+      const { items, errors, warnings } = parseAccountsCsvText(text)
       if (!items.length) {
-        return toast(errors[0] || 'Không có dòng hợp lệ trong file CSV.', 'err')
+        return toast(errors[0] || warnings[0] || 'Không có dòng hợp lệ trong file CSV.', 'err')
       }
       await rpcAuthed('admin_import_accounts', { p_items: items })
       await broadcastBoardChanged('accounts')
       await loadAll()
-      toast(
-        `Đã import ${items.length} tài khoản${errors.length ? ` | Bỏ qua ${errors.length} dòng lỗi` : ''}.`,
-        errors.length ? 'err' : 'ok'
-      )
+      const notices = []
+      if (errors.length) notices.push(`bỏ qua ${errors.length} dòng lỗi`)
+      if (warnings.length) notices.push(`bỏ qua ${warnings.length} key TOTP quá ngắn`)
+      toast(`Đã import ${items.length} tài khoản${notices.length ? ` | ${notices.join(', ')}` : ''}.`, notices.length ? 'err' : 'ok')
     } catch (err) {
       toast(err.message, 'err')
     }
@@ -720,7 +736,7 @@ export function renderAccountsTab(el, user) {
         onclick: async () => {
           const idenVal = identifier.value.trim()
           const passVal = secret.value.trim()
-          const cleanTotp = normalizeTotpSecret(totpSecret.value)
+          const totpUpdate = getTotpUpdate(totpSecret.value)
 
           if (!idenVal) return toast('Vui lòng nhập tài khoản (identifier).', 'err')
           if (!(Number(hours.value) >= 0)) return toast('Chu kỳ cooldown không hợp lệ.', 'err')
@@ -728,26 +744,29 @@ export function renderAccountsTab(el, user) {
           saveBtn.disabled = true
           try {
             if (item?.id) {
-              await rpcAuthed('admin_update_account', {
-                p_id: item.id,
-                p_type: typeSel.value,
-                p_identifier: idenVal,
-                p_secret_ref: passVal || null,
-                p_totp_secret: cleanTotp || null,
-                p_status: statusSel.value,
-                p_cooldown_hours: Number(hours.value),
-              })
-              toast('Đã cập nhật tài khoản.', 'ok')
+              const row = {
+                type: typeSel.value,
+                identifier: idenVal,
+                secret_ref: passVal || null,
+                status: statusSel.value,
+                cooldown_hours: Number(hours.value),
+              }
+              if (!totpUpdate.tooShort) row.totp_secret = totpUpdate.value
+              if (String(item.status || '').toLowerCase() === 'locked' && statusSel.value !== 'locked') {
+                row.clear_error = true
+              }
+              await updateAccount(item.id, row, user?.code || null)
+              toast(totpUpdate.tooShort ? 'Đã cập nhật tài khoản; key TOTP quá ngắn nên được bỏ qua.' : 'Đã cập nhật tài khoản.', totpUpdate.tooShort ? 'err' : 'ok')
             } else {
               await rpcAuthed('admin_create_account', {
                 p_type: typeSel.value,
                 p_identifier: idenVal,
                 p_secret_ref: passVal || null,
-                p_totp_secret: cleanTotp || null,
+                p_totp_secret: totpUpdate.tooShort ? null : (totpUpdate.value || null),
                 p_status: statusSel.value,
                 p_cooldown_hours: Number(hours.value),
               })
-              toast('Đã thêm tài khoản.', 'ok')
+              toast(totpUpdate.tooShort ? 'Đã thêm tài khoản; key TOTP quá ngắn nên được bỏ qua.' : 'Đã thêm tài khoản.', totpUpdate.tooShort ? 'err' : 'ok')
             }
             await broadcastBoardChanged('accounts')
             d.close()
@@ -874,24 +893,33 @@ export function renderAccountsTab(el, user) {
             return toast('Chu kỳ cooldown không hợp lệ.', 'err')
           }
 
-          const cleanTotp = editTotp ? normalizeTotpSecret(totpInput.value) || null : null
+          const totpUpdate = editTotp ? getTotpUpdate(totpInput.value) : null
+          const updateTotp = Boolean(editTotp && !totpUpdate.tooShort)
+          if (editTotp && totpUpdate.tooShort &&
+              !editType && !editStatus && !editHours) {
+            return toast('Key TOTP quá ngắn; không có trường hợp lệ nào khác để cập nhật.', 'err')
+          }
           bulkEditBusy = true
           confirmBtn.disabled = true
           renderTable()
 
           try {
             const results = await Promise.allSettled(
-              targetAccounts.map((account) =>
-                rpcAuthed('admin_update_account', {
-                  p_id: account.id,
-                  p_type: editType ? typeSel.value : account.type,
-                  p_identifier: account.identifier,
-                  p_secret_ref: account.secret_ref || null,
-                  p_totp_secret: editTotp ? cleanTotp : normalizeTotpSecret(account.totp_secret) || null,
-                  p_status: editStatus ? statusSel.value : (account.status ?? 'available'),
-                  p_cooldown_hours: Number(editHours ? hoursValue : (account.cooldown_hours ?? defaultHours)),
-                })
-              )
+              targetAccounts.map((account) => {
+                const row = {}
+                if (editType) row.type = typeSel.value
+                if (editStatus) {
+                  row.status = statusSel.value
+                  if (String(account.status || '').toLowerCase() === 'locked' && statusSel.value !== 'locked') {
+                    row.clear_error = true
+                  }
+                }
+                if (editHours) row.cooldown_hours = hoursValue
+                if (updateTotp) row.totp_secret = totpUpdate.value
+                return Object.keys(row).length
+                  ? updateAccount(account.id, row, user?.code || null)
+                  : Promise.resolve(null)
+              })
             )
             results.forEach((result, index) => {
               if (result.status !== 'fulfilled') return
@@ -901,7 +929,7 @@ export function renderAccountsTab(el, user) {
                 type: editType ? typeSel.value : account.type,
                 status: editStatus ? statusSel.value : (account.status ?? 'available'),
                 cooldown_hours: editHours ? hoursValue : (account.cooldown_hours ?? defaultHours),
-                totp_secret: editTotp ? cleanTotp : account.totp_secret,
+                totp_secret: updateTotp ? totpUpdate.value : account.totp_secret,
               })
             })
             const failed = results.filter((result) => result.status === 'rejected')
@@ -915,8 +943,8 @@ export function renderAccountsTab(el, user) {
             toast(
               failed.length
                 ? `Đã cập nhật ${targetAccounts.length - failed.length}/${targetAccounts.length} tài khoản (${failed.length} lỗi${firstError ? `: ${firstError}` : ''}).`
-                : `Đã cập nhật ${targetAccounts.length} tài khoản.`,
-              failed.length ? 'err' : 'ok'
+                : `Đã cập nhật ${targetAccounts.length} tài khoản${editTotp && totpUpdate.tooShort ? '; key TOTP quá ngắn nên được bỏ qua' : ''}.`,
+              failed.length || (editTotp && totpUpdate.tooShort) ? 'err' : 'ok'
             )
           } catch (err) {
             toast(err.message, 'err')
@@ -1008,6 +1036,7 @@ export function renderAccountsTab(el, user) {
       await rpcAuthed('admin_move_accounts_to_directed', {
         p_account_ids: [a.id],
         p_admin_code: user?.code || null,
+        p_code: user?.code || null,
       })
       selectedIds.delete(a.id)
       selectedAccounts.delete(a.id)
@@ -1032,6 +1061,7 @@ export function renderAccountsTab(el, user) {
       await rpcAuthed('admin_move_accounts_to_directed', {
         p_account_ids: ids,
         p_admin_code: user?.code || null,
+        p_code: user?.code || null,
       })
       const idSet = new Set(ids)
       selectedIds.clear()

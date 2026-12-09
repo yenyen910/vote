@@ -57,6 +57,7 @@ export function mountStormCategoryBar(hostEl, { onChange } = {}) {
       if (!canEdit) {
         return h('span', {
           class: `tag ${active ? 'tag-assigned' : 'tag-none'} storm-category-bar__tag`,
+          style: active ? 'background:var(--primary);color:#fff;' : '',
         }, option.label)
       }
 
@@ -89,7 +90,7 @@ export function mountStormCategoryBar(hostEl, { onChange } = {}) {
       h('div', { class: 'storm-category-bar__inner' },
         h('div', { class: 'storm-category-bar__main' },
           h('span', { class: 'storm-category-bar__title' },
-            canEdit ? 'Hạng mục vote vào khung bão của Team:' : 'Hạng mục Bão mặc định của Team:'),
+            canEdit ? 'Hạng mục vote của Team:' : 'Hạng mục vote chỉ định của Team:'),
           h('div', { class: 'storm-category-bar__options' }, ...pills, allButton),
         ),
         saving ? h('span', { class: 'storm-category-bar__saving' }, 'Đang lưu...') : null,

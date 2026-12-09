@@ -4,7 +4,7 @@ export const ROLES = { MEMBER: 'member', REVIEWER: 'reviewer', ADMIN: 'admin', L
 export const TEAM_UI = import.meta.env.VITE_ENABLE_TEAM_UI !== 'false'
 
 export const PER_MEMBER = 3
-export const DEFAULT_COOLDOWN_HOURS = 1
+export const DEFAULT_COOLDOWN_HOURS = 4
 export const COOLDOWN_PRESETS = [24, 168]
 export const PAGE_SIZE = 100
 export const MAIL_CHUNK = 50
