@@ -83,7 +83,7 @@ function copyText(text, label = 'Đã sao chép') {
 
 export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
   let showForm = false
-  let frameCollapsed = false
+  let frameCollapsed = true
   let userToggledFrame = false
   let listCollapsed = false
   let page = 1
@@ -360,6 +360,7 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
       {
         busy: isBusy,
         onDone: () => handleDone(it.id),
+        onDelete: () => handleDelete(it.id),
       },
     )
 
@@ -502,7 +503,7 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
       if (item.isReadyNow) previousCooldownIds.delete(String(item.id))
       else previousCooldownIds.add(String(item.id))
     }
-    if (!userToggledFrame && !hasNewlyFinished) frameCollapsed = allCooldown
+    if (!userToggledFrame && !hasNewlyFinished && allCooldown) frameCollapsed = true
     if (hasNewlyFinished) toast('Ở Khung cá nhân đã có acc cooldown xong.', 'ok')
     previousReadyIds = new Set(readyItems.map((item) => String(item.id)))
 
@@ -544,12 +545,19 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
     const overflowReady = readyItems.slice(ACTIVE_LIMIT)
 
     activeWrap.replaceChildren(...activeSlice.map(buildActiveItem))
-    cooldownWrap.replaceChildren(...coolingItems.map((it) =>
-      h('div', { class: 'cooldown-row', 'data-cooldown-id': String(it.id) },
+    cooldownWrap.replaceChildren(...coolingItems.map((it) => {
+      const isBusy = busy.has(it.id)
+      return h('div', { class: 'cooldown-row', 'data-cooldown-id': String(it.id) },
         h('span', { class: 'cooldown-name' }, getDisplayName(it) || '—'),
         h('span', { class: 'cooldown-timer' }, formatCountdown(it.remainMs)),
-      ),
-    ))
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ghost btn-xs',
+          disabled: isBusy,
+          onclick: () => handleDelete(it.id),
+        }, 'Xóa'),
+      )
+    }))
     renderRestSection(overflowReady)
 
     return hasReady

@@ -57,7 +57,6 @@ export function mountAccountList(el, opts = {}) {
   let loading = false
   let hasClickedStart = false
   let initialized = false
-  let prevHasReadyPersonal = null
   let idleRemainingSec = 0
   let lastSessionCheckAt = 0
   const busy = new Set()
@@ -121,32 +120,17 @@ export function mountAccountList(el, opts = {}) {
       sharedList.replaceChildren(error
         ? h('div', { class: 'notice notice-err' }, error, h('button', { class: 'btn btn-ghost btn-sm', onclick: load }, 'Thử lại'))
         : h('p', { class: 'muted' }, 'Đang tải…'))
-      prevHasReadyPersonal = false
       arrangeBoxes()
       return
     }
 
-    const hasReadyPersonal = personal.render(state)
-
-    if (isActive && prevHasReadyPersonal === false && hasReadyPersonal === true) {
-      load()
-    }
-
-    prevHasReadyPersonal = hasReadyPersonal
+    personal.render(state)
     arrangeBoxes()
 
     if (!isActive) {
       count.textContent = '(Tạm dừng)'
       sharedList.replaceChildren(
         h('p', { class: 'notice' }, 'Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá 15 phút không Done).'),
-      )
-      return
-    }
-
-    if (hasReadyPersonal) {
-      count.textContent = '(Chờ xong acc cá nhân)'
-      sharedList.replaceChildren(
-        h('p', { class: 'notice' }, 'Đang ưu tiên hoàn thành tài khoản cá nhân ở khung trên…'),
       )
       return
     }
@@ -338,7 +322,7 @@ export function mountAccountList(el, opts = {}) {
     }, () => {
       if (!state || !hasClickedStart || !state.is_active) return POLL.accounts
       const items = state.accounts || []
-      return (!state.has_ready_personal && items.length < PER_MEMBER) ? POLL.accountsShort : POLL.accounts
+      return items.length < PER_MEMBER ? POLL.accountsShort : POLL.accounts
     }),
   ]
   if (USE_REALTIME) {
