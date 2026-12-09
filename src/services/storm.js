@@ -1,6 +1,7 @@
 // src/services/storm.js
 import { supabase } from '../config/supabase.js';
 import { getCode } from './session.js';
+import { rpcAuthed } from './api.js';
 
 export async function getStormStatus() {
   const { data, error } = await supabase.rpc('get_storm_status');
@@ -59,4 +60,19 @@ export async function adminDeleteStormEvent({ adminCode, stormId }) {
     p_storm_id: stormId,
   });
   if (error) throw error;
+}
+
+export async function setStormCategoryCaps(stormId, { cap26, cap27, cap28 }) {
+  const toNullableInt = (value) => {
+    if (value === '' || value === null || value === undefined) return null;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? Math.floor(number) : null;
+  };
+
+  return rpcAuthed('admin_set_storm_category_caps', {
+    p_storm_id: stormId,
+    p_cap_26: toNullableInt(cap26),
+    p_cap_27: toNullableInt(cap27),
+    p_cap_28: toNullableInt(cap28),
+  });
 }

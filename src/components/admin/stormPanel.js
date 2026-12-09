@@ -4,6 +4,7 @@ import {
   adminCreateStormEvent,
   adminUpdateStormEvent,
   adminDeleteStormEvent,
+  setStormCategoryCaps,
 } from '../../services/storm.js'
 import { onBoardChanged } from '../../services/realtime.js'
 import { renderCategoryProgressHtml } from '../stormCategoryProgress.js'
@@ -44,6 +45,28 @@ function formatTime(iso) {
 function toLocalDatetimeInput(date) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export function renderManualCapsFormHtml(storm) {
+  const caps = storm?.category_caps || {}
+  const stormId = storm?.storm_id ?? storm?.id ?? ''
+  return `
+    <form data-manual-caps-form data-storm-id="${stormId}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+        <span><strong>Trần Artist</strong> (điểm thưởng)</span>
+        <input type="number" min="0" step="1" name="cap26" value="${caps['26'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
+      </label>
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+        <span><strong>Trần Fandom</strong> (điểm thưởng)</span>
+        <input type="number" min="0" step="1" name="cap27" value="${caps['27'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
+      </label>
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
+        <span><strong>Trần Fanmeeting</strong> (điểm thưởng)</span>
+        <input type="number" min="0" step="1" name="cap28" value="${caps['28'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
+      </label>
+      <button type="submit" class="btn btn-primary" style="height:34px;">💾 Áp dụng trần</button>
+    </form>
+  `
 }
 
 export function renderStormPanel(container, { adminCode, onToast }) {
@@ -229,6 +252,7 @@ export function renderStormPanel(container, { adminCode, onToast }) {
             }</div>
             ${renderCategoryProgressHtml(currentStorm)}
           </div>
+          ${renderManualCapsFormHtml(currentStorm)}
 
           <div class="storm-quick-actions">
             <div class="storm-inline-group">
@@ -323,6 +347,31 @@ export function renderStormPanel(container, { adminCode, onToast }) {
         await loadAndRender()
       } catch (err) {
         notify(`Lỗi tạo Bão Vote: ${err.message}`, 'error')
+      }
+    })
+
+    activeSlot.addEventListener('submit', async (e) => {
+      const target = e.target
+      if (!(target instanceof HTMLFormElement) || !target.matches('[data-manual-caps-form]')) return
+      e.preventDefault()
+
+      const form = target
+      const formData = new FormData(form)
+      const submitBtn = form.querySelector('button[type="submit"]')
+      if (submitBtn) submitBtn.disabled = true
+
+      try {
+        await setStormCategoryCaps(form.dataset.stormId, {
+          cap26: formData.get('cap26'),
+          cap27: formData.get('cap27'),
+          cap28: formData.get('cap28'),
+        })
+        notify('Đã lưu trần cho các hạng mục.', 'success')
+        await loadAndRender()
+      } catch (err) {
+        notify(`Lỗi lưu trần: ${err.message || err}`, 'error')
+      } finally {
+        if (submitBtn?.isConnected) submitBtn.disabled = false
       }
     })
   }
