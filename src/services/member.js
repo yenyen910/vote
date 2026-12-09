@@ -1,4 +1,5 @@
 import { rpcAuthed } from './api.js'
+import { getCode } from './session.js'
 
 async function attachNextAvailable(state, type = 'all') {
   if (!state || !state.is_active || (state.accounts && state.accounts.length > 0)) {
@@ -20,12 +21,13 @@ export const startSession = async (type = 'all') =>
 
 export const stopSession = () => rpcAuthed('stop_session')
 
-export const completeAccount = async (accountId, type = 'all', totpSecret = null) =>
+export const completeAccount = async (accountId, type = 'all', totpSecret = null, awardIds) =>
   attachNextAvailable(
     await rpcAuthed('complete_account', {
       p_account_id: accountId,
       p_type: type,
       p_totp_secret: totpSecret || null,
+      p_award_ids: awardIds,
     }),
     type,
   )
@@ -50,8 +52,12 @@ export const addPersonalAccount = ({ type = '', identifier = '', secretRef = '' 
     p_secret_ref: secretRef,
   })
 
-export const completePersonalAccount = (personalId) =>
-  rpcAuthed('complete_personal_account', { p_personal_id: personalId })
+export const completePersonalAccount = (personalId, awardIds) =>
+  rpcAuthed('complete_personal_account', {
+    p_code: getCode(),
+    p_personal_id: personalId,
+    p_award_ids: awardIds,
+  })
 
 export const deletePersonalAccount = (personalId) =>
   rpcAuthed('delete_personal_account', { p_personal_id: personalId })

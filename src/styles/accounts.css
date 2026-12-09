@@ -4,6 +4,7 @@
 .col-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-left: auto; }
 
 .work-boxes { display: grid; gap: var(--s-2); }
+.work-frames-stack { display: flex; flex-direction: column; gap: 12px; }
 .work-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .work-box-personal { border-color: color-mix(in srgb, var(--primary, #2563eb) 35%, var(--line)); }
 
@@ -23,6 +24,10 @@
 .box-body[hidden] { display: none; }
 
 .cards { display: grid; gap: var(--s-2); }
+.cooldown-list { display: flex; flex-direction: column; gap: 6px; }
+.cooldown-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.cooldown-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cooldown-timer { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
 /* Form thêm nội dung cá nhân */
 .personal-form { display: grid; gap: .5rem; padding: .65rem; background: var(--bg, #f8fafc); border: 1px dashed var(--line); border-radius: var(--radius); }

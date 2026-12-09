@@ -93,12 +93,17 @@ export function accountCard(
   const refreshOtpBtn = h('button', {
     class: 'btn btn-ghost btn-xs',
     type: 'button',
-    title: 'Làm mới mã 2FA ngay',
+    title: 'Làm mới mã 2FA',
     style: 'padding:0 6px;font-size:13px;line-height:1;',
     onclick: async () => {
-      await refreshOtp()
-      if (/^\d{6,}$/.test(otpCodeEl.textContent)) {
-        toast('Đã làm mới mã 2FA', 'ok')
+      refreshOtpBtn.disabled = true
+      try {
+        await refreshOtp()
+        if (/^\d{6,}$/.test(otpCodeEl.textContent)) {
+          toast('Đã làm mới mã 2FA', 'ok')
+        }
+      } finally {
+        refreshOtpBtn.disabled = false
       }
     },
   }, '↻')
@@ -128,6 +133,7 @@ export function accountCard(
       secretInput.value = ''
       otpCodeEl.textContent = '------'
       otpSecEl.textContent = ''
+      otpSecEl.style.color = ''
       secretInput.focus()
     },
   }, 'Xóa')
@@ -150,23 +156,28 @@ export function accountCard(
   }, secretInput, clearOtpBtn)
 
   let cardEl = null
+  let refreshingOtp = false
 
   async function refreshOtp() {
     if (cardEl && !cardEl.isConnected) {
       stopOtpTimer()
       return
     }
-    if (!expanded2FA) return
+    if (!expanded2FA || refreshingOtp) return
     const clean = normalizeSecretInput(secretInput.value)
     if (!clean) {
       otpCodeEl.textContent = '------'
       otpSecEl.textContent = ''
+      otpSecEl.style.color = ''
       return
     }
+
+    refreshingOtp = true
     try {
       const { code, remaining } = await generateTOTP(clean)
       otpCodeEl.textContent = code
       if (code === '------') {
+        otpSecEl.style.color = ''
         otpSecEl.textContent = 'Key lỗi'
       } else {
         otpSecEl.style.color = remaining <= 5 ? '#dc2626' : ''
@@ -174,7 +185,10 @@ export function accountCard(
       }
     } catch {
       otpCodeEl.textContent = '------'
+      otpSecEl.style.color = ''
       otpSecEl.textContent = 'Lỗi'
+    } finally {
+      refreshingOtp = false
     }
   }
 

@@ -6,6 +6,7 @@ import { mountLeaderboardMini } from './leaderboardMini.js'
 import { mountLeaderboardMain } from './leaderboardMain.js'
 import { mountAccountList } from './accountList.js'
 import { mountDirectedWorkBox } from './directedWorkBox.js'
+import { getSelectedStormAwardIds, mountStormCategoryBar } from './stormCategoryBar.js'
 import { EVENTS } from '../config/constants.js'
 
 function resolveCurrentMember(rawUser) {
@@ -77,6 +78,7 @@ export function renderMemberArea(container, user) {
 
   const kpiHost = h('div')
   accounts.append(kpiHost)
+  const stormCategoryBar = mountStormCategoryBar(accounts)
 
   let kpiRequest = null
   let kpiRefreshPending = false
@@ -202,39 +204,16 @@ export function renderMemberArea(container, user) {
 
   let directedCtrl = null
 
-  function placeDirectedBox(directedEl, state) {
-    if (!directedEl || !state?.visible) return
+  function placeDirectedBox(directedEl) {
+    if (!directedEl) return
     const workBoxes = accounts.querySelector('.work-boxes')
-    const sharedBox = accounts.querySelector('.work-box-shared')
-
-    if (state.allCooldownOver5Min) {
-      // Tất cả acc chỉ định cooldown > 5 phút -> thu gọn Acc Chỉ Định và đẩy Khung chung lên trên
-      if (workBoxes && sharedBox) {
-        workBoxes.prepend(sharedBox)
-        const totalBox = workBoxes.querySelector('[data-total-box]')
-        if (totalBox) {
-          totalBox.insertAdjacentElement('afterend', directedEl)
-        } else {
-          sharedBox.insertAdjacentElement('afterend', directedEl)
-        }
-      } else {
-        accounts.append(directedEl)
-      }
-    } else if (state.hasAvailable) {
-      // Có acc chỉ định khả dụng -> đưa Acc Chỉ Định lên đầu
-      if (workBoxes) {
-        workBoxes.prepend(directedEl)
-      } else {
-        accounts.prepend(directedEl)
-      }
-    } else if (workBoxes && sharedBox) {
-      workBoxes.prepend(sharedBox)
-      sharedBox.insertAdjacentElement('afterend', directedEl)
-    }
+    if (workBoxes && directedEl.parentElement !== workBoxes) workBoxes.prepend(directedEl)
     if (accounts.firstElementChild !== kpiHost) accounts.prepend(kpiHost)
   }
 
   const stopAccountList = mountAccountList(accounts, {
+    getAwardIds: getSelectedStormAwardIds,
+    onPersonalDone: () => refreshKpiStatus(true),
     onCommonDone: async () => {
       await refreshKpiStatus(true)
       const state = await directedCtrl?.refresh(true)
@@ -245,8 +224,9 @@ export function renderMemberArea(container, user) {
   })
 
   directedCtrl = mountDirectedWorkBox(accounts, {
-    onStateChange: (state) => {
-      placeDirectedBox(directedCtrl?.element, state)
+    getAwardIds: getSelectedStormAwardIds,
+    onStateChange: () => {
+      placeDirectedBox(directedCtrl?.element)
     },
     onDoneAccount: async () => {
       await refreshKpiStatus(true)
@@ -263,6 +243,7 @@ export function renderMemberArea(container, user) {
     stopAccountList,
     () => directedCtrl?.destroy(),
     unsubscribeKpiChanges,
+    () => stormCategoryBar.destroy(),
   ]
   return () => {
     alive = false

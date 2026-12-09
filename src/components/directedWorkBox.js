@@ -61,9 +61,9 @@ export function evaluateDirectedState(list = []) {
 
   for (const item of arr) {
     const cd = Number(item.cooldown_remaining_sec) || 0
-    if (item.directed_state === 'available' && cd <= 0) {
+    if (cd <= 0) {
       availableItems.push(item)
-    } else if (item.directed_state === 'cooldown' || cd > 0) {
+    } else {
       cooldownItems.push(item)
     }
   }
@@ -87,36 +87,44 @@ export function evaluateDirectedState(list = []) {
 export function mountDirectedWorkBox(hostEl, opts = {}) {
   let alive = true
   let collapsed = false
-  let lastAutoCollapsed = null
+  let userToggledFrame = false
   let rtTimer = null
   let tickTimer = null
   let items = []
+  const prevCooldownSet = new Set()
   const busy = new Set()
   const default2faCollapsed = opts.collapse2fa ?? opts.totpCollapsed ?? true
 
   const metaEl = h('span', { class: 'box-meta' })
+  function toggleFrame() {
+    userToggledFrame = true
+    collapsed = !collapsed
+    render()
+  }
+
   const toggleBtn = h(
     'button',
     {
       type: 'button',
       class: 'btn btn-ghost btn-xs',
-      onclick: () => {
-        collapsed = !collapsed
-        render()
+      onclick: (event) => {
+        event.stopPropagation()
+        toggleFrame()
       },
     },
     'Thu gọn'
   )
   const cardsEl = h('div', { class: 'cards' })
-  const bodyEl = h('div', { class: 'box-body' }, cardsEl)
+  const cooldownListEl = h('div', { class: 'cooldown-list' })
+  const bodyEl = h('div', { class: 'box-body' }, cardsEl, cooldownListEl)
 
   const boxEl = h(
     'section',
     { class: 'work-box work-box-directed', style: 'display:none;' },
     h(
       'div',
-      { class: 'box-head box-head-static' },
-      h('div', { class: 'box-head-left' }, h('h3', { class: 'box-title' }, 'Acc Chỉ Định'), metaEl),
+      { class: 'box-head', onclick: toggleFrame },
+      h('div', { class: 'box-head-left' }, h('h3', { class: 'box-title' }, 'Khung chỉ định'), metaEl),
       h('div', { class: 'col-actions' }, toggleBtn)
     ),
     bodyEl
@@ -127,12 +135,14 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
   async function handleDone(acc, totpSecret = null) {
     const key = String(acc.assignment_id || acc.id)
     busy.add(key)
+    userToggledFrame = false
     render()
     try {
       await rpcAuthed('member_complete_assignment', {
         p_assignment_id: acc.assignment_id ?? null,
         p_account_id: acc.id,
         p_totp_secret: totpSecret || null,
+        p_award_ids: opts.getAwardIds?.(),
       })
       toast(`Đã hoàn tất acc chỉ định ${acc.identifier || ''}`, 'ok')
       const nextList = await refresh(true)
@@ -172,20 +182,33 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
   function render() {
     items = dedupeItems(items)
     const state = evaluateDirectedState(items)
+    let hasNewlyFinished = false
+    const currentCooldownSet = new Set()
+    for (const acc of items) {
+      const token = `${acc.assignment_id || acc.id}`
+      const isCooling = (Number(acc.cooldown_remaining_sec) || 0) > 0
+      if (isCooling) {
+        currentCooldownSet.add(token)
+        if (!prevCooldownSet.has(token)) prevCooldownSet.add(token)
+      } else if (prevCooldownSet.has(token)) {
+        hasNewlyFinished = true
+        prevCooldownSet.delete(token)
+      }
+    }
+    for (const token of prevCooldownSet) {
+      if (!currentCooldownSet.has(token)) prevCooldownSet.delete(token)
+    }
+    if (hasNewlyFinished) toast('Ở Khung chỉ định đã có acc cooldown xong.', 'ok')
+    if (!userToggledFrame && !hasNewlyFinished) {
+      collapsed = items.length > 0 && items.every((acc) => (Number(acc.cooldown_remaining_sec) || 0) > 0)
+    }
 
     if (!state.visible) {
       boxEl.style.display = 'none'
       cardsEl.replaceChildren()
+      cooldownListEl.replaceChildren()
       opts.onStateChange?.(state, items)
       return
-    }
-
-    if (state.hasAvailable) {
-      collapsed = false
-      lastAutoCollapsed = false
-    } else if (state.allCooldownOver5Min && lastAutoCollapsed !== true) {
-      collapsed = true
-      lastAutoCollapsed = true
     }
 
     boxEl.style.display = ''
@@ -209,16 +232,13 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
       return
     }
 
-    const nodes = items.map((acc) => {
+    const readyItems = items.filter((acc) => (Number(acc.cooldown_remaining_sec) || 0) <= 0)
+    const cooldownItems = items.filter((acc) => (Number(acc.cooldown_remaining_sec) || 0) > 0)
+    const nodes = readyItems.map((acc) => {
       const key = String(acc.assignment_id || acc.id)
-      const cdSec = Number(acc.cooldown_remaining_sec) || 0
-      const isAvail = acc.directed_state === 'available' && cdSec <= 0
-      const cdText = !isAvail && cdSec > 0 ? formatSec(cdSec) : ''
 
       const cardEl = accountCard(acc, {
         busy: busy.has(key),
-        disableDone: !isAvail,
-        cooldownText: cdText,
         collapse2fa: default2faCollapsed,
         totpCollapsed: default2faCollapsed,
         onDone: (_id, totpSecret) => handleDone(acc, totpSecret),
@@ -229,20 +249,17 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
         collapse2faInCard(cardEl)
       }
 
-      if (!isAvail && cdSec > 0) {
-        cardEl.append(
-          h(
-            'p',
-            { class: 'notice', style: 'margin-top:8px;' },
-            `Đang cooldown: ${formatSec(cdSec)}`
-          )
-        )
-      }
-
       return cardEl
     })
 
     cardsEl.replaceChildren(...nodes)
+    cooldownListEl.replaceChildren(...cooldownItems.map((acc) => {
+      const key = String(acc.assignment_id || acc.id)
+      return h('div', { class: 'cooldown-row', 'data-cooldown-key': key },
+        h('span', { class: 'cooldown-name' }, acc.identifier || '—'),
+        h('span', { class: 'cooldown-timer' }, formatSec(acc.cooldown_remaining_sec)),
+      )
+    }))
     opts.onStateChange?.(state, items)
   }
 
@@ -265,14 +282,25 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
 
   tickTimer = setInterval(() => {
     if (!alive || document.hidden || !items.length) return
-    let changed = false
+    let finishedCooldown = false
     for (const acc of items) {
       if ((Number(acc.cooldown_remaining_sec) || 0) > 0) {
         acc.cooldown_remaining_sec = Number(acc.cooldown_remaining_sec) - 1
-        changed = true
+        if (acc.cooldown_remaining_sec <= 0) finishedCooldown = true
+        const key = String(acc.assignment_id || acc.id)
+        const row = [...cooldownListEl.querySelectorAll('[data-cooldown-key]')]
+          .find((el) => el.dataset.cooldownKey === key)
+        const timer = row?.querySelector('.cooldown-timer')
+        if (timer) timer.textContent = formatSec(acc.cooldown_remaining_sec)
       }
     }
-    if (changed) render()
+    if (finishedCooldown) refresh(true)
+    else {
+      const state = evaluateDirectedState(items)
+      metaEl.textContent = state.hasAvailable
+        ? `(${state.availableItems.length}/${items.length} khả dụng)`
+        : `(Cooldown ${formatSec(Math.max(...items.map((item) => Number(item.cooldown_remaining_sec) || 0)))})`
+    }
   }, 1000)
 
   const unsub = onBoardChanged(

@@ -46,7 +46,7 @@ export function mountAccountList(el, opts = {}) {
     h('div', { class: 'box-body' }, sharedList),
   )
 
-  const layout = h('div', { class: 'work-boxes' })
+  const layout = h('div', { class: 'work-boxes work-frames-stack' })
 
   let state = null
   let error = ''
@@ -65,13 +65,13 @@ export function mountAccountList(el, opts = {}) {
       if (nextState) state = nextState
       render()
     },
+    onDone: opts.onPersonalDone,
+    getAwardIds: opts.getAwardIds,
   })
 
   function arrangeBoxes() {
-    const baseOrder = prevHasReadyPersonal
-      ? [personal.root, sharedBox]
-      : [sharedBox, personal.root]
-    layout.replaceChildren(...baseOrder)
+    const directedBox = layout.querySelector('.work-box-directed')
+    layout.replaceChildren(...[directedBox, sharedBox, personal.root].filter(Boolean))
   }
 
   el.append(layout)
@@ -258,7 +258,7 @@ export function mountAccountList(el, opts = {}) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id, activeType, totpSecret)
+      state = await completeAccount(id, activeType, totpSecret, opts.getAwardIds?.())
       idleRemainingSec = IDLE_TIMEOUT_SEC
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
@@ -296,9 +296,7 @@ export function mountAccountList(el, opts = {}) {
   const ticker = setInterval(() => {
     if (document.hidden) return
 
-    if (state?.personal_accounts?.length) {
-      personal.render(state)
-    }
+    if (state?.personal_accounts?.length) personal.tick()
 
     if (hasClickedStart && state?.is_active && idleRemainingSec > 0) {
       idleRemainingSec -= 1

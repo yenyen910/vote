@@ -49,26 +49,93 @@ export function renderStormPanel(container, { adminCode, onToast }) {
   let currentStorm = null
   let scheduleList = []
   let alive = true
+  let formEventsBound = false
 
   const notify = (msg, type = 'success') => {
     if (typeof onToast === 'function') onToast(msg, type)
   }
 
-  async function loadAndRender() {
-    try {
-      const [st, sched] = await Promise.all([
-        getStormStatus(),
-        getStormSchedule().catch(() => []),
-      ])
-      if (!alive) return
-      currentStorm = st
-      scheduleList = Array.isArray(sched) ? sched : []
-      render()
-    } catch (err) {
-      if (!alive) return
-      notify(`Lỗi tải cấu hình Bão Vote: ${err.message}`, 'error')
-    }
-  }
+  if (!container) return () => {}
+
+  const defaultStart = new Date(Date.now() + 30 * 60 * 1000)
+  container.innerHTML = `
+    <div class="storm-panel">
+      <div class="storm-panel-header">
+        <h3>⚡ Quản lý Bão Vote (Nhân hệ số khung giờ vàng)</h3>
+      </div>
+
+      <div id="stormActiveSlot"></div>
+
+      <form id="stormCreateForm" class="storm-form">
+        <h4 id="stormFormTitle">Tạo khung giờ Bão Vote mới</h4>
+
+        <div class="storm-grid">
+          <div class="storm-field">
+            <label for="stormStartAt">1. Thời gian bắt đầu (T_start)</label>
+            <input type="datetime-local" id="stormStartAt" value="${toLocalDatetimeInput(defaultStart)}" required />
+            <small id="stormEndPreview" class="storm-hint"></small>
+          </div>
+
+          <div class="storm-field">
+            <label>2. Loại Bão Vote (Hệ số nhân)</label>
+            <div class="storm-mult-group" id="stormMultGroup">
+              ${[2, 3, 5]
+                .map((m) => `
+                  <label class="storm-mult-pill">
+                    <input type="radio" name="stormMultiplier" value="${m}" ${m === 3 ? 'checked' : ''} />
+                    <span>x${m}${m === 5 ? ' (Siêu Bão)' : ''}</span>
+                  </label>
+                `)
+                .join('')}
+            </div>
+          </div>
+
+          <div class="storm-field">
+            <label for="stormCapBonus">3. Mức trần cộng thêm tối đa (Để trống nếu chờ giờ G chốt)</label>
+            <input type="number" id="stormCapBonus" min="0" placeholder="VD: 20000 (hoặc để trống)" />
+            <details class="storm-calc-helper">
+              <summary>Tính nhanh trần từ số liệu hạng mục</summary>
+              <div class="storm-calc-row">
+                <input type="number" id="calcTotalVotes" placeholder="Tổng vote free hạng mục" />
+                <input type="number" id="calcNominees" placeholder="Số đề cử" />
+                <button type="button" class="btn btn-secondary" id="btnCalcCap">Tính trần</button>
+              </div>
+            </details>
+          </div>
+
+          <div class="storm-field">
+            <label>4. Đóng băng chờ Bão (Giữ acc ăn 2 lượt trong khung 5h)</label>
+            <label class="storm-toggle">
+              <input type="checkbox" id="stormFreezeEnabled" checked />
+              <span>Bật hỗ trợ giữ acc trước giờ Bão (từ T_start - 4h)</span>
+            </label>
+            <div id="stormFreezeModeWrapper" class="storm-radio-stack">
+              <label>
+                <input type="radio" name="stormFreezeMode" value="soft" checked />
+                <strong>Chế độ 1 (Khuyến nghị mềm):</strong> Hiện banner cảnh báo vàng khuyên member đợi giờ Bão.
+              </label>
+              <label>
+                <input type="radio" name="stormFreezeMode" value="hard" />
+                <strong>Chế độ 2 (Khóa cứng tự động):</strong> Tạm khóa phát acc mới đối với acc đủ điều kiện ăn 2 lượt Bão.
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary storm-submit">Confirm Add Bão Vote</button>
+      </form>
+
+      <div id="stormScheduleSlot"></div>
+    </div>
+  `
+
+  const activeSlot = container.querySelector('#stormActiveSlot')
+  const scheduleSlot = container.querySelector('#stormScheduleSlot')
+  const formTitleEl = container.querySelector('#stormFormTitle')
+  const startInput = container.querySelector('#stormStartAt')
+  const endPreview = container.querySelector('#stormEndPreview')
+  const freezeCheck = container.querySelector('#stormFreezeEnabled')
+  const freezeWrapper = container.querySelector('#stormFreezeModeWrapper')
 
   function renderScheduleTable() {
     if (!scheduleList.length) {
@@ -130,141 +197,82 @@ export function renderStormPanel(container, { adminCode, onToast }) {
   }
 
   function render() {
-    if (!container) return
     const hasActive = currentStorm && currentStorm.phase !== 'none'
-    const defaultStart = new Date(Date.now() + 30 * 60 * 1000)
-    const pct =
-      hasActive && currentStorm.max_base_votes
+    if (formTitleEl) {
+      formTitleEl.textContent = hasActive
+        ? 'Tạo lịch Bão Vote mới (sẽ thay thế lịch hiện tại)'
+        : 'Tạo khung giờ Bão Vote mới'
+    }
+
+    if (!hasActive) {
+      activeSlot.innerHTML = ''
+    } else {
+      const pct = currentStorm.max_base_votes
         ? Math.min(100, Math.round((currentStorm.storm_done_count / currentStorm.max_base_votes) * 100))
         : 0
+      activeSlot.innerHTML = `
+        <div class="storm-active-box">
+          <div class="storm-metrics">
+            <div><strong>Khung giờ:</strong> ${formatTime(currentStorm.start_at)} → ${formatTime(currentStorm.end_at)} (5 tiếng)</div>
+            <div><strong>Hệ số cấu hình:</strong> x${currentStorm.configured_multiplier}
+              (Đang áp dụng: <strong>x${currentStorm.effective_multiplier}</strong>)</div>
+            <div><strong>Mức trần cộng thêm:</strong> ${
+              currentStorm.cap_bonus !== null
+                ? `${Number(currentStorm.cap_bonus).toLocaleString('vi-VN')} điểm (Tối đa ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt gốc)`
+                : '<em>Chưa chốt (Chờ giờ G nhập/quét)</em>'
+            }</div>
+            <div><strong>Tiến độ Bão:</strong> ${Number(currentStorm.storm_done_count).toLocaleString('vi-VN')} ${
+              currentStorm.max_base_votes
+                ? `/ ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt (${pct}%)`
+                : 'lượt đã Done'
+            }</div>
+          </div>
 
-    container.innerHTML = `
-      <div class="storm-panel">
-        <div class="storm-panel-header">
-          <h3>⚡ Quản lý Bão Vote (Nhân hệ số khung giờ vàng)</h3>
+          <div class="storm-quick-actions">
+            <div class="storm-inline-group">
+              <label>Chốt / Cập nhật trần điểm thưởng:</label>
+              <input type="number" id="stormUpdateCapInput" placeholder="VD: 20000" value="${currentStorm.cap_bonus ?? ''}" />
+              <button type="button" class="btn btn-primary" id="btnUpdateCap">Chốt trần</button>
+              <button type="button" class="btn btn-secondary" id="btnFetchApiCap" title="Quét tự động khi có API">Quét API</button>
+            </div>
+
+            <div class="storm-inline-group">
+              <label>Chế độ đóng băng chờ Bão:</label>
+              <select id="stormUpdateFreezeSelect">
+                <option value="off" ${currentStorm.freeze_mode === 'off' ? 'selected' : ''}>Tắt đóng băng</option>
+                <option value="soft" ${currentStorm.freeze_mode === 'soft' ? 'selected' : ''}>Chế độ 1: Khuyến nghị mềm (Banner vàng)</option>
+                <option value="hard" ${currentStorm.freeze_mode === 'hard' ? 'selected' : ''}>Chế độ 2: Khóa cứng tự động kho chung</option>
+              </select>
+              <button type="button" class="btn btn-secondary" id="btnUpdateFreeze">Lưu chế độ</button>
+              <button type="button" class="btn btn-danger" id="btnCancelStorm">Kết thúc / Hủy Bão</button>
+            </div>
+          </div>
         </div>
+      `
+    }
 
-        ${
-          hasActive
-            ? `
-          <div class="storm-active-box">
-            <div class="storm-metrics">
-              <div><strong>Khung giờ:</strong> ${formatTime(currentStorm.start_at)} → ${formatTime(currentStorm.end_at)} (5 tiếng)</div>
-              <div><strong>Hệ số cấu hình:</strong> x${currentStorm.configured_multiplier} 
-                (Đang áp dụng: <strong>x${currentStorm.effective_multiplier}</strong>)</div>
-              <div><strong>Mức trần cộng thêm:</strong> ${
-                currentStorm.cap_bonus !== null
-                  ? `${Number(currentStorm.cap_bonus).toLocaleString('vi-VN')} điểm (Tối đa ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt gốc)`
-                  : '<em>Chưa chốt (Chờ giờ G nhập/quét)</em>'
-              }</div>
-              <div><strong>Tiến độ Bão:</strong> ${Number(currentStorm.storm_done_count).toLocaleString('vi-VN')} ${
-                currentStorm.max_base_votes
-                  ? `/ ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt (${pct}%)`
-                  : 'lượt đã Done'
-              }</div>
-            </div>
-
-            <div class="storm-quick-actions">
-              <div class="storm-inline-group">
-                <label>Chốt / Cập nhật trần điểm thưởng:</label>
-                <input type="number" id="stormUpdateCapInput" placeholder="VD: 20000" value="${currentStorm.cap_bonus ?? ''}" />
-                <button type="button" class="btn btn-primary" id="btnUpdateCap">Chốt trần</button>
-                <button type="button" class="btn btn-secondary" id="btnFetchApiCap" title="Quét tự động khi có API">Quét API</button>
-              </div>
-
-              <div class="storm-inline-group">
-                <label>Chế độ đóng băng chờ Bão:</label>
-                <select id="stormUpdateFreezeSelect">
-                  <option value="off" ${currentStorm.freeze_mode === 'off' ? 'selected' : ''}>Tắt đóng băng</option>
-                  <option value="soft" ${currentStorm.freeze_mode === 'soft' ? 'selected' : ''}>Chế độ 1: Khuyến nghị mềm (Banner vàng)</option>
-                  <option value="hard" ${currentStorm.freeze_mode === 'hard' ? 'selected' : ''}>Chế độ 2: Khóa cứng tự động kho chung</option>
-                </select>
-                <button type="button" class="btn btn-secondary" id="btnUpdateFreeze">Lưu chế độ</button>
-                <button type="button" class="btn btn-danger" id="btnCancelStorm">Kết thúc / Hủy Bão</button>
-              </div>
-            </div>
-          </div>
-        `
-            : ''
-        }
-
-        <form id="stormCreateForm" class="storm-form">
-          <h4>${hasActive ? 'Tạo lịch Bão Vote mới (sẽ thay thế lịch hiện tại)' : 'Tạo khung giờ Bão Vote mới'}</h4>
-
-          <div class="storm-grid">
-            <div class="storm-field">
-              <label for="stormStartAt">1. Thời gian bắt đầu (T_start)</label>
-              <input type="datetime-local" id="stormStartAt" value="${toLocalDatetimeInput(defaultStart)}" required />
-              <small id="stormEndPreview" class="storm-hint"></small>
-            </div>
-
-            <div class="storm-field">
-              <label>2. Loại Bão Vote (Hệ số nhân)</label>
-              <div class="storm-mult-group" id="stormMultGroup">
-                ${[2, 3, 5]
-                  .map(
-                    (m) => `
-                  <label class="storm-mult-pill">
-                    <input type="radio" name="stormMultiplier" value="${m}" ${m === 3 ? 'checked' : ''} />
-                    <span>x${m}${m === 5 ? ' (Siêu Bão)' : ''}</span>
-                  </label>
-                `
-                  )
-                  .join('')}
-              </div>
-            </div>
-
-            <div class="storm-field">
-              <label for="stormCapBonus">3. Mức trần cộng thêm tối đa (Để trống nếu chờ giờ G chốt)</label>
-              <input type="number" id="stormCapBonus" min="0" placeholder="VD: 20000 (hoặc để trống)" />
-              <details class="storm-calc-helper">
-                <summary>Tính nhanh trần từ số liệu hạng mục</summary>
-                <div class="storm-calc-row">
-                  <input type="number" id="calcTotalVotes" placeholder="Tổng vote free hạng mục" />
-                  <input type="number" id="calcNominees" placeholder="Số đề cử" />
-                  <button type="button" class="btn btn-secondary" id="btnCalcCap">Tính trần</button>
-                </div>
-              </details>
-            </div>
-
-            <div class="storm-field">
-              <label>4. Đóng băng chờ Bão (Giữ acc ăn 2 lượt trong khung 5h)</label>
-              <label class="storm-toggle">
-                <input type="checkbox" id="stormFreezeEnabled" checked />
-                <span>Bật hỗ trợ giữ acc trước giờ Bão (từ T_start - 4h)</span>
-              </label>
-              <div id="stormFreezeModeWrapper" class="storm-radio-stack">
-                <label>
-                  <input type="radio" name="stormFreezeMode" value="soft" checked />
-                  <strong>Chế độ 1 (Khuyến nghị mềm):</strong> Hiện banner cảnh báo vàng khuyên member đợi giờ Bão.
-                </label>
-                <label>
-                  <input type="radio" name="stormFreezeMode" value="hard" />
-                  <strong>Chế độ 2 (Khóa cứng tự động):</strong> Tạm khóa phát acc mới đối với acc đủ điều kiện ăn 2 lượt Bão.
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <button type="submit" class="btn btn-primary storm-submit">Confirm Add Bão Vote</button>
-        </form>
-
-        ${renderScheduleTable()}
-      </div>
-    `
+    scheduleSlot.innerHTML = renderScheduleTable()
     bindEvents()
   }
 
-  function bindEvents() {
+  function bindFormEvents() {
     const startInput = container.querySelector('#stormStartAt')
     const endPreview = container.querySelector('#stormEndPreview')
     const updateEndPreview = () => {
-      if (!startInput?.value) return
+      if (!startInput?.value) {
+        endPreview.textContent = ''
+        return
+      }
       const start = new Date(startInput.value)
+      if (Number.isNaN(start.getTime())) {
+        endPreview.textContent = 'Thời gian chưa hợp lệ'
+        return
+      }
       const end = new Date(start.getTime() + 5 * 3600 * 1000)
       endPreview.textContent = `Giờ kết thúc tự động (+5h): ${formatTime(end.toISOString())}`
     }
     updateEndPreview()
+    startInput?.addEventListener('input', updateEndPreview)
     startInput?.addEventListener('change', updateEndPreview)
 
     const freezeCheck = container.querySelector('#stormFreezeEnabled')
@@ -288,8 +296,14 @@ export function renderStormPanel(container, { adminCode, onToast }) {
 
     container.querySelector('#stormCreateForm')?.addEventListener('submit', async (e) => {
       e.preventDefault()
+      const parsedStart = new Date(startInput?.value || '')
+      if (!startInput?.value || Number.isNaN(parsedStart.getTime())) {
+        notify('Vui lòng chọn thời gian bắt đầu hợp lệ', 'error')
+        startInput?.focus()
+        return
+      }
       try {
-        const startIso = new Date(startInput.value).toISOString()
+        const startIso = parsedStart.toISOString()
         const multiplier = Number(container.querySelector('input[name="stormMultiplier"]:checked').value)
         const capRaw = container.querySelector('#stormCapBonus').value.trim()
         const freezeEnabled = freezeCheck.checked
@@ -309,6 +323,13 @@ export function renderStormPanel(container, { adminCode, onToast }) {
         notify(`Lỗi tạo Bão Vote: ${err.message}`, 'error')
       }
     })
+  }
+
+  function bindEvents() {
+    if (!formEventsBound) {
+      bindFormEvents()
+      formEventsBound = true
+    }
 
     container.querySelector('#btnUpdateCap')?.addEventListener('click', async () => {
       const val = container.querySelector('#stormUpdateCapInput')?.value.trim()
@@ -398,6 +419,24 @@ export function renderStormPanel(container, { adminCode, onToast }) {
       })
     })
   }
+
+  async function loadAndRender() {
+    try {
+      const [st, sched] = await Promise.all([
+        getStormStatus(),
+        getStormSchedule().catch(() => []),
+      ])
+      if (!alive) return
+      currentStorm = st
+      scheduleList = Array.isArray(sched) ? sched : []
+      render()
+    } catch (err) {
+      if (!alive) return
+      notify(`Lỗi tải cấu hình Bão Vote: ${err.message}`, 'error')
+    }
+  }
+
+  bindEvents()
 
   const unsubRealtime = onBoardChanged(
     () => {

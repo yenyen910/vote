@@ -81,13 +81,16 @@ function copyText(text, label = 'Đã sao chép') {
   toast(label, 'ok')
 }
 
-export function createPersonalSection({ onStateChange }) {
+export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
   let showForm = false
-  let expanded = false
+  let frameCollapsed = false
+  let userToggledFrame = false
   let listCollapsed = false
   let page = 1
-  let lastHasReady = null
   let submitting = false
+  let currentState = null
+  let previousReadyIds = new Set()
+  const previousCooldownIds = new Set()
   const busy = new Set()
 
   const arrowEl = h('span', { class: 'box-arrow' }, '▶')
@@ -100,14 +103,14 @@ export function createPersonalSection({ onStateChange }) {
     onclick: (e) => {
       e.stopPropagation()
       showForm = !showForm
-      if (showForm) expanded = true
+      if (showForm) frameCollapsed = false
       renderForm()
       onStateChange(null)
     },
   }, '+ Thêm cá nhân')
 
   function openImportCsvDialog() {
-    expanded = true
+    frameCollapsed = false
     const textarea = h('textarea', {
       class: 'input',
       rows: '7',
@@ -174,7 +177,8 @@ export function createPersonalSection({ onStateChange }) {
   const headerEl = h('div', {
     class: 'box-head',
     onclick: () => {
-      expanded = !expanded
+      userToggledFrame = true
+      frameCollapsed = !frameCollapsed
       onStateChange(null)
     },
   },
@@ -187,8 +191,9 @@ export function createPersonalSection({ onStateChange }) {
     class: 'cards personal-cards personal-active-vertical',
     style: 'display:flex;flex-direction:column;gap:8px;',
   })
+  const cooldownWrap = h('div', { class: 'cooldown-list' })
   const restWrap = h('div', { class: 'personal-rest-wrap', style: 'margin-top:12px;' })
-  const bodyWrap = h('div', { class: 'box-body' }, formWrap, activeWrap, restWrap)
+  const bodyWrap = h('div', { class: 'box-body' }, formWrap, activeWrap, cooldownWrap, restWrap)
   const root = h('section', { class: 'work-box work-box-personal' }, headerEl, bodyWrap)
 
   function renderForm() {
@@ -309,9 +314,11 @@ export function createPersonalSection({ onStateChange }) {
 
   async function handleDone(id) {
     busy.add(id)
+    userToggledFrame = false
     onStateChange(null)
     try {
-      const nextState = await completePersonalAccount(id)
+      const nextState = await completePersonalAccount(id, getAwardIds?.())
+      await onDone?.()
       onStateChange(nextState)
     } catch (err) {
       toast(err.message, 'err')
@@ -471,11 +478,12 @@ export function createPersonalSection({ onStateChange }) {
     restWrap.replaceChildren(
       collapseHeader,
       h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:8px;' }, ...rowsEl),
-      pagerEl,
+      ...(pagerEl ? [pagerEl] : []),
     )
   }
 
   function render(state) {
+    currentState = state
     const now = Date.now()
     const allItems = (state?.personal_accounts || []).map((it) => {
       const remainMs = new Date(it.available_at).getTime() - now
@@ -486,12 +494,18 @@ export function createPersonalSection({ onStateChange }) {
     const coolingItems = allItems.filter((it) => !it.isReadyNow)
     const hasReady = readyItems.length > 0
 
-    if (lastHasReady !== hasReady) {
-      expanded = hasReady
-      lastHasReady = hasReady
+    const allCooldown = allItems.length > 0 && coolingItems.length === allItems.length
+    let hasNewlyFinished = false
+    for (const item of allItems) {
+      if (item.isReadyNow && previousCooldownIds.has(String(item.id))) hasNewlyFinished = true
+      if (item.isReadyNow) previousCooldownIds.delete(String(item.id))
+      else previousCooldownIds.add(String(item.id))
     }
+    if (!userToggledFrame && !hasNewlyFinished) frameCollapsed = allCooldown
+    if (hasNewlyFinished) toast('Ở Khung cá nhân đã có acc cooldown xong.', 'ok')
+    previousReadyIds = new Set(readyItems.map((item) => String(item.id)))
 
-    const isOpen = expanded || showForm
+    const isOpen = !frameCollapsed || showForm
     arrowEl.textContent = isOpen ? '▼' : '▶'
     bodyWrap.hidden = !isOpen
 
@@ -506,12 +520,14 @@ export function createPersonalSection({ onStateChange }) {
 
     if (!isOpen) {
       activeWrap.replaceChildren()
+      cooldownWrap.replaceChildren()
       restWrap.replaceChildren()
       return hasReady
     }
 
     if (allItems.length === 0) {
       restWrap.replaceChildren()
+      cooldownWrap.replaceChildren()
       if (showForm) {
         activeWrap.replaceChildren()
       } else {
@@ -525,13 +541,49 @@ export function createPersonalSection({ onStateChange }) {
     // Chỉ giao tối đa 2 acc available xếp dọc; phần còn lại đưa xuống danh sách 5 hàng/trang
     const activeSlice = readyItems.slice(0, ACTIVE_LIMIT)
     const overflowReady = readyItems.slice(ACTIVE_LIMIT)
-    const restItems = [...overflowReady, ...coolingItems]
 
     activeWrap.replaceChildren(...activeSlice.map(buildActiveItem))
-    renderRestSection(restItems)
+    cooldownWrap.replaceChildren(...coolingItems.map((it) =>
+      h('div', { class: 'cooldown-row', 'data-cooldown-id': String(it.id) },
+        h('span', { class: 'cooldown-name' }, getDisplayName(it) || '—'),
+        h('span', { class: 'cooldown-timer' }, formatCountdown(it.remainMs)),
+      ),
+    ))
+    renderRestSection(overflowReady)
 
     return hasReady
   }
 
-  return { root, render }
+  function tick() {
+    if (!currentState) return
+    const now = Date.now()
+    const allItems = (currentState.personal_accounts || []).map((item) => ({
+      ...item,
+      remainMs: new Date(item.available_at).getTime() - now,
+      isReadyNow: new Date(item.available_at).getTime() <= now,
+    }))
+    const readyIds = new Set(allItems.filter((item) => item.isReadyNow).map((item) => String(item.id)))
+    if (
+      readyIds.size !== previousReadyIds.size ||
+      [...readyIds].some((id) => !previousReadyIds.has(id))
+    ) {
+      render(currentState)
+      return
+    }
+
+    for (const item of allItems) {
+      if (item.isReadyNow) continue
+      const row = [...cooldownWrap.querySelectorAll('[data-cooldown-id]')]
+        .find((el) => el.dataset.cooldownId === String(item.id))
+      const timer = row?.querySelector('.cooldown-timer')
+      if (timer) timer.textContent = formatCountdown(item.remainMs)
+    }
+    const coolingItems = allItems.filter((item) => !item.isReadyNow)
+    if (coolingItems.length) {
+      const minRemain = Math.min(...coolingItems.map((item) => item.remainMs))
+      statusEl.textContent = `(Đang chờ ${coolingItems.length} — ${formatCountdown(minRemain)})`
+    }
+  }
+
+  return { root, render, tick }
 }
