@@ -317,7 +317,8 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
     userToggledFrame = false
     onStateChange(null)
     try {
-      const nextState = await completePersonalAccount(id, getAwardIds?.())
+      const awardIds = await getAwardIds?.()
+      const nextState = await completePersonalAccount(id, awardIds)
       await onDone?.()
       onStateChange(nextState)
     } catch (err) {

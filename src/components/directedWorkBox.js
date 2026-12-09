@@ -1,7 +1,9 @@
 import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { onBoardChanged } from '../services/realtime.js'
+import { getStormStatus } from '../services/storm.js'
 import { accountCard } from './accountCard.js'
+import { promptStormCategories } from './stormCategoryModal.js'
 import { toast } from './toast.js'
 
 const COOLDOWN_COLLAPSE_THRESHOLD_SEC = 5 * 60 // 300s
@@ -138,11 +140,15 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     userToggledFrame = false
     render()
     try {
+      const stormStatus = await getStormStatus()
+      const awardIds = await promptStormCategories(stormStatus)
+      if (!awardIds) return
+
       await rpcAuthed('member_complete_assignment', {
         p_assignment_id: acc.assignment_id ?? null,
         p_account_id: acc.id,
         p_totp_secret: totpSecret || null,
-        p_award_ids: opts.getAwardIds?.(),
+        p_award_ids: awardIds,
       })
       toast(`Đã hoàn tất acc chỉ định ${acc.identifier || ''}`, 'ok')
       const nextList = await refresh(true)

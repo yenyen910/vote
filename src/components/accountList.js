@@ -9,8 +9,10 @@ import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/c
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
 import { toast } from './toast.js'
+import { getStormStatus } from '../services/storm.js'
+import { promptStormCategories } from './stormCategoryModal.js'
 
-const IDLE_TIMEOUT_SEC = 15 * 60 // 15 phút (900 giây)
+const IDLE_TIMEOUT_SEC = 25 * 60 // 25 phút (1500 giây)
 const SESSION_SYNC_INTERVAL_MS = 60_000 // Chỉ đối chiếu check_vote_session tối đa 1 lần / phút
 
 function fmtIdleTimer(sec) {
@@ -258,7 +260,11 @@ export function mountAccountList(el, opts = {}) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id, activeType, totpSecret, opts.getAwardIds?.())
+      const stormStatus = await getStormStatus()
+      const awardIds = await promptStormCategories(stormStatus)
+      if (!awardIds) return
+
+      state = await completeAccount(id, activeType, totpSecret, awardIds)
       idleRemainingSec = IDLE_TIMEOUT_SEC
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))

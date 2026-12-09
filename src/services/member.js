@@ -1,5 +1,6 @@
 import { rpcAuthed } from './api.js'
 import { getCode } from './session.js'
+import { getSelectedStormAwards } from '../components/stormCategoryBar.js'
 
 async function attachNextAvailable(state, type = 'all') {
   if (!state || !state.is_active || (state.accounts && state.accounts.length > 0)) {
@@ -31,6 +32,29 @@ export const completeAccount = async (accountId, type = 'all', totpSecret = null
     }),
     type,
   )
+
+export const completePoolAccount = (
+  accountId,
+  { type = 'all', totpSecret = null, awardIds } = {},
+) => {
+  const awards = Array.isArray(awardIds) && awardIds.length ? awardIds : getSelectedStormAwards()
+  return completeAccount(accountId, type, totpSecret, awards)
+}
+
+export const completeDirectedAssignment = ({
+  assignmentId = null,
+  accountId,
+  totpSecret = null,
+  awardIds,
+} = {}) => {
+  const awards = Array.isArray(awardIds) && awardIds.length ? awardIds : getSelectedStormAwards()
+  return rpcAuthed('member_complete_assignment', {
+    p_assignment_id: assignmentId,
+    p_account_id: accountId,
+    p_totp_secret: totpSecret || null,
+    p_award_ids: awards,
+  })
+}
 
 export const reportMailError = async (accountId, reason, errorCode, type = 'all') =>
   attachNextAvailable(

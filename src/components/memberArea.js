@@ -6,7 +6,11 @@ import { mountLeaderboardMini } from './leaderboardMini.js'
 import { mountLeaderboardMain } from './leaderboardMain.js'
 import { mountAccountList } from './accountList.js'
 import { mountDirectedWorkBox } from './directedWorkBox.js'
-import { getSelectedStormAwardIds, mountStormCategoryBar } from './stormCategoryBar.js'
+import {
+  getSelectedStormAwardIds,
+  mountStormCategoryBar,
+  waitForTeamStormConfig,
+} from './stormCategoryBar.js'
 import { EVENTS } from '../config/constants.js'
 
 function resolveCurrentMember(rawUser) {
@@ -79,6 +83,10 @@ export function renderMemberArea(container, user) {
   const kpiHost = h('div')
   accounts.append(kpiHost)
   const stormCategoryBar = mountStormCategoryBar(accounts)
+  const getTeamAwardIds = async () => {
+    await waitForTeamStormConfig()
+    return getSelectedStormAwardIds()
+  }
 
   let kpiRequest = null
   let kpiRefreshPending = false
@@ -212,7 +220,7 @@ export function renderMemberArea(container, user) {
   }
 
   const stopAccountList = mountAccountList(accounts, {
-    getAwardIds: getSelectedStormAwardIds,
+    getAwardIds: getTeamAwardIds,
     onPersonalDone: () => refreshKpiStatus(true),
     onCommonDone: async () => {
       await refreshKpiStatus(true)
@@ -224,7 +232,6 @@ export function renderMemberArea(container, user) {
   })
 
   directedCtrl = mountDirectedWorkBox(accounts, {
-    getAwardIds: getSelectedStormAwardIds,
     onStateChange: () => {
       placeDirectedBox(directedCtrl?.element)
     },

@@ -8,6 +8,8 @@ import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
+import { completeDirectedAssignment } from '../../services/member.js'
+import { executeDoneBatch } from '../doneBatch.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
@@ -462,6 +464,7 @@ export function renderDirectedAccountsTab(el, user) {
   const selectedAccounts = new Map()
   const deletingIds = new Set()
   let bulkBusy = false
+  let doneBusy = false
   const f = { q: '', type: '', state: '', assignState: '', assignee: '', storm: '', sort: 'default', date: vnDateStr(0) }
 function recipientOf(a) {
   const rawId = a?.assigned_to_user_id || a?.assigned_id
@@ -768,6 +771,16 @@ loadAll()
     'Giao acc đã chọn'
   )
 
+  const bulkDoneBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: handleBulkDone,
+    },
+    'Done acc đã giao (0)'
+  )
+
   const bulkEditBtn = h(
     'button',
     {
@@ -802,6 +815,7 @@ loadAll()
       { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
       selectionLabel,
       memberCombobox.element,
+      bulkDoneBtn,
       assignBtn,
       bulkEditBtn,
       bulkDeleteBtn
@@ -1318,6 +1332,66 @@ loadAll()
     }
   }
 
+  function getSelectedReadyDirectedAccounts() {
+    return [...selectedIds]
+      .map((id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id)))
+      .filter((account) => account && getEffectiveState(account) === 'assigned')
+  }
+
+  async function handleBulkDone() {
+    const accounts = getSelectedReadyDirectedAccounts()
+    if (!accounts.length) {
+      return toast('Hãy chọn ít nhất 1 tài khoản chỉ định đang sẵn sàng để Done.', 'err')
+    }
+    await runDoneBatch(accounts, bulkDoneBtn)
+  }
+
+  async function runDoneBatch(accounts, triggerBtn) {
+    if (doneBusy || bulkBusy || !accounts.length) return
+    doneBusy = true
+    for (const button of box.querySelectorAll('button')) button.disabled = true
+    for (const checkbox of box.querySelectorAll('input[type="checkbox"]')) checkbox.disabled = true
+    bulkDoneBtn.disabled = true
+    assignBtn.disabled = true
+    bulkEditBtn.disabled = true
+    bulkDeleteBtn.disabled = true
+    const completedIds = []
+
+    try {
+      await executeDoneBatch({
+        items: accounts,
+        triggerBtn,
+        runOneFn: (account, awardIds) => completeDirectedAssignment({
+          assignmentId: account.assignment_id || account.id || null,
+          accountId: account.account_id || account.id,
+          totpSecret: normalizeTotpSecret(account.totp_secret || ''),
+          awardIds,
+        }),
+        onItemDone: (_nextState, account) => {
+          completedIds.push(account.id)
+          selectedIds.delete(account.id)
+          selectedAccounts.delete(account.id)
+        },
+      })
+    } catch (err) {
+      toast(`Lỗi khi Done: ${err?.message || err}`, 'err')
+    } finally {
+      doneBusy = false
+      if (completedIds.length) {
+        try {
+          await broadcastBoardChanged('accounts')
+        } catch (err) {
+          toast(`Không thể đồng bộ danh sách sau khi Done: ${err?.message || err}`, 'err')
+        }
+        await loadAll()
+        if (alive) renderTable()
+        toast(`Đã hoàn thành ${completedIds.length}/${accounts.length} acc chỉ định.`, 'ok')
+      } else if (alive) {
+        renderTable()
+      }
+    }
+  }
+
   function applyFilterAndSort(source, skipRecipient = false) {
     const filtered = source.filter((a) => {
       if (f.assignee && (recipientOf(a).name || 'Chưa giao') !== f.assignee) return false
@@ -1765,7 +1839,10 @@ loadAll()
 
   function renderTable() {
     selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
-    const actionsDisabled = bulkBusy || selectedIds.size === 0
+    const selectedDoneCount = getSelectedReadyDirectedAccounts().length
+    bulkDoneBtn.textContent = `Done acc đã giao (${selectedDoneCount})`
+    bulkDoneBtn.disabled = doneBusy || bulkBusy || selectedDoneCount === 0
+    const actionsDisabled = bulkBusy || doneBusy || selectedIds.size === 0
     assignBtn.disabled = actionsDisabled
     bulkEditBtn.disabled = actionsDisabled
     bulkDeleteBtn.disabled = actionsDisabled
@@ -1795,6 +1872,7 @@ loadAll()
       type: 'checkbox',
       'aria-label': 'Chọn tất cả acc chỉ định trang này',
       checked: allChecked,
+      disabled: bulkBusy || doneBusy,
       onchange: (e) => {
         if (e.target.checked) {
           pageSlice.forEach((a) => {
@@ -1835,6 +1913,7 @@ loadAll()
             const rowCb = h('input', {
               type: 'checkbox',
               checked: selectedIds.has(a.id),
+              disabled: bulkBusy || doneBusy,
               onchange: (e) => {
                 if (e.target.checked) {
                   selectedIds.add(a.id)
@@ -1874,11 +1953,20 @@ loadAll()
                 { class: 'row-actions' },
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
+                ...(getEffectiveState(a) === 'assigned'
+                  ? [h('button', {
+                      type: 'button',
+                      class: 'btn btn-primary btn-sm',
+                      'data-admin-done': '',
+                      disabled: doneBusy,
+                      onclick: (event) => runDoneBatch([a], event.currentTarget),
+                    }, 'Done')]
+                  : []),
                 h(
                   'button',
                   {
                     class: 'btn btn-ghost btn-sm btn-text-danger',
-                    disabled: deletingIds.has(a.id),
+                    disabled: deletingIds.has(a.id) || doneBusy,
                     onclick: () => removeSingle(a),
                   },
                   deletingIds.has(a.id) ? '…' : 'Xóa'

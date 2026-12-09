@@ -8,6 +8,8 @@ import { toast } from '../toast.js'
 import { openDialog, confirmDialog } from '../dialog.js'
 import { field } from '../field.js'
 import { tag, typeBadge } from '../badges.js'
+import { completePoolAccount } from '../../services/member.js'
+import { executeDoneBatch } from '../doneBatch.js'
 
 const MAX_DAILY_RUNS = 6
 const ACCOUNTS_PER_PAGE = 100
@@ -252,6 +254,7 @@ export function renderAccountsTab(el, user) {
   const deletingIds = new Set()
   const movingIds = new Set()
   let bulkEditBusy = false
+  let doneBusy = false
   let requestSeq = 0
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
@@ -502,7 +505,7 @@ export function renderAccountsTab(el, user) {
       class: 'btn btn-primary btn-sm',
       onclick: handleBulkMoveToDirected,
     },
-    'Chuyển qua Kho Chỉ Định ->'
+    'Chuyển qua Kho Chỉ Định ➜'
   )
 
   const bulkEditBtn = h(
@@ -526,6 +529,16 @@ export function renderAccountsTab(el, user) {
     'Xóa đã chọn'
   )
 
+  const bulkDoneBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-primary btn-sm',
+      onclick: handleBulkDone,
+    },
+    'Done acc sẵn sàng (0)'
+  )
+
   const selectionLabel = h('span', { style: 'font-size:12.5px;font-weight:700;' }, 'Đã chọn: 0 acc')
 
   const bulkBar = h(
@@ -538,6 +551,7 @@ export function renderAccountsTab(el, user) {
       'div',
       { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
       selectionLabel,
+      bulkDoneBtn,
       bulkMoveBtn,
       bulkEditBtn,
       bulkDeleteBtn
@@ -1099,6 +1113,65 @@ results.forEach((r, i) => {
     }
   }
 
+  function getSelectedReadyAccounts() {
+    return [...selectedIds]
+      .map((id) => selectedAccounts.get(id) || rows.find((row) => String(row.id) === String(id)))
+      .filter((account) => account && getEffectiveState(account) === 'free')
+  }
+
+  async function handleBulkDone() {
+    const accounts = getSelectedReadyAccounts()
+    if (!accounts.length) {
+      return toast('Hãy chọn ít nhất 1 tài khoản đang sẵn sàng để Done.', 'err')
+    }
+    await runDoneBatch(accounts, bulkDoneBtn)
+  }
+
+  async function runDoneBatch(accounts, triggerBtn) {
+    if (doneBusy || !accounts.length) return
+    doneBusy = true
+    for (const button of box.querySelectorAll('button')) button.disabled = true
+    for (const checkbox of box.querySelectorAll('input[type="checkbox"]')) checkbox.disabled = true
+    bulkDoneBtn.disabled = true
+    bulkMoveBtn.disabled = true
+    bulkEditBtn.disabled = true
+    bulkDeleteBtn.disabled = true
+    const completedIds = []
+
+    try {
+      await executeDoneBatch({
+        items: accounts,
+        triggerBtn,
+        runOneFn: (account, awardIds) => completePoolAccount(account.id, {
+          type: account.type || null,
+          totpSecret: normalizeTotpSecret(account.totp_secret || ''),
+          awardIds,
+        }),
+        onItemDone: (_nextState, account) => {
+          completedIds.push(account.id)
+          selectedIds.delete(account.id)
+          selectedAccounts.delete(account.id)
+        },
+      })
+    } catch (err) {
+      toast(`Lỗi khi Done: ${err?.message || err}`, 'err')
+    } finally {
+      doneBusy = false
+      if (completedIds.length) {
+        try {
+          await broadcastBoardChanged('accounts')
+        } catch (err) {
+          toast(`Không thể đồng bộ danh sách sau khi Done: ${err?.message || err}`, 'err')
+        }
+        await loadAll()
+        if (alive) renderTable()
+        toast(`Đã hoàn thành ${completedIds.length}/${accounts.length} tài khoản.`, 'ok')
+      } else if (alive) {
+        renderTable()
+      }
+    }
+  }
+
   function applyClientStormAndSort(source) {
     let list = [...source]
     if (f.storm) {
@@ -1299,7 +1372,10 @@ results.forEach((r, i) => {
   function renderTable() {
     bulkBar.style.display = selectedIds.size > 0 ? 'flex' : 'none'
     selectionLabel.textContent = `Đã chọn: ${selectedIds.size} acc`
-    const bulkActionsDisabled = bulkEditBusy || selectedIds.size === 0
+    const selectedDoneCount = getSelectedReadyAccounts().length
+    bulkDoneBtn.textContent = `Done acc sẵn sàng (${selectedDoneCount})`
+    bulkDoneBtn.disabled = doneBusy || selectedDoneCount === 0
+    const bulkActionsDisabled = bulkEditBusy || doneBusy || selectedIds.size === 0
     bulkMoveBtn.disabled = bulkActionsDisabled
     bulkEditBtn.disabled = bulkActionsDisabled
     bulkDeleteBtn.disabled = bulkActionsDisabled
@@ -1328,7 +1404,7 @@ results.forEach((r, i) => {
       type: 'checkbox',
       'aria-label': 'Chọn tất cả tài khoản trang này',
       checked: allChecked,
-      disabled: bulkEditBusy,
+      disabled: bulkEditBusy || doneBusy,
       onchange: (e) => {
         if (e.target.checked) {
           pageSlice.forEach((a) => {
@@ -1369,7 +1445,7 @@ results.forEach((r, i) => {
             const rowCb = h('input', {
               type: 'checkbox',
               checked: selectedIds.has(a.id),
-              disabled: bulkEditBusy,
+              disabled: bulkEditBusy || doneBusy,
               onchange: (e) => {
                 if (e.target.checked) {
                   selectedIds.add(a.id)
@@ -1399,11 +1475,20 @@ results.forEach((r, i) => {
                 { class: 'row-actions' },
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openHistory(a) }, 'Chi tiết'),
                 h('button', { class: 'btn btn-ghost btn-sm', onclick: () => openForm(a) }, 'Sửa'),
+                ...(getEffectiveState(a) === 'free'
+                  ? [h('button', {
+                      type: 'button',
+                      class: 'btn btn-primary btn-sm',
+                      'data-admin-done': '',
+                      disabled: doneBusy,
+                      onclick: (event) => runDoneBatch([a], event.currentTarget),
+                    }, 'Done')]
+                  : []),
                 h(
                   'button',
                   {
                     class: 'btn btn-ghost btn-sm btn-text-danger',
-                    disabled: isDeleting,
+                    disabled: isDeleting || doneBusy,
                     onclick: () => remove(a),
                   },
                   isDeleting ? '…' : 'Xóa'
@@ -1413,12 +1498,12 @@ results.forEach((r, i) => {
                   {
                     type: 'button',
                     class: 'btn btn-ghost btn-sm',
-                    disabled: isMoving,
+                    disabled: isMoving || doneBusy,
                     title: 'Chuyển qua Kho Acc Chỉ Định',
                     'aria-label': `Chuyển ${a.identifier} qua Kho Acc Chỉ Định`,
                     onclick: () => moveToDirected(a),
                   },
-                  isMoving ? '…' : '->'
+                  isMoving ? '…' : '➜'
                 )
               )
             )

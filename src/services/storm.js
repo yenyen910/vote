@@ -76,3 +76,13 @@ export async function setStormCategoryCaps(stormId, { cap26, cap27, cap28 }) {
     p_cap_28: toNullableInt(cap28),
   });
 }
+
+export async function getTeamStormCategories() {
+  return rpcAuthed('get_team_storm_categories', {});
+}
+
+export async function setTeamStormCategories(awardIds) {
+  return rpcAuthed('leader_set_team_storm_categories', {
+    p_award_ids: awardIds,
+  });
+}
