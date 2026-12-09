@@ -13,6 +13,7 @@ import { getStormStatus } from '../services/storm.js'
 import { promptStormCategories } from './stormCategoryModal.js'
 
 const IDLE_TIMEOUT_SEC = 25 * 60 // 25 phút (1500 giây)
+const IDLE_TIMEOUT_MIN = IDLE_TIMEOUT_SEC / 60
 const SESSION_SYNC_INTERVAL_MS = 60_000 // Chỉ đối chiếu check_vote_session tối đa 1 lần / phút
 
 function fmtIdleTimer(sec) {
@@ -130,7 +131,7 @@ export function mountAccountList(el, opts = {}) {
     if (!isActive) {
       count.textContent = '(Tạm dừng)'
       sharedList.replaceChildren(
-        h('p', { class: 'notice' }, 'Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá 15 phút không Done).'),
+        h('p', { class: 'notice' }, `Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá ${IDLE_TIMEOUT_MIN} phút không Done).`),
       )
       return
     }
@@ -180,7 +181,7 @@ export function mountAccountList(el, opts = {}) {
             hasClickedStart = false
             idleRemainingSec = 0
             state = await stopSession().catch(() => state)
-            toast('Đã tự động dừng do quá 15 phút không có lượt Done nào.', 'err')
+            toast(`Đã tự động dừng do quá ${IDLE_TIMEOUT_MIN} phút không có lượt Done nào.`, 'err')
           } else if (check) {
             idleRemainingSec = Number(check.remaining_seconds || idleRemainingSec)
           }
@@ -227,7 +228,7 @@ export function mountAccountList(el, opts = {}) {
       state = await stopSession()
       if (!silent) {
         if (reason === 'timeout') {
-          toast('Đã tự động dừng và trả tài khoản về kho chung do quá 15 phút không bấm Done.', 'err')
+          toast(`Đã tự động dừng và trả tài khoản về kho chung do quá ${IDLE_TIMEOUT_MIN} phút không bấm Done.`, 'err')
         } else {
           toast('Đã dừng và trả tài khoản về kho chung', 'ok')
         }
