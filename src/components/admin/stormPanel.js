@@ -6,6 +6,7 @@ import {
   adminDeleteStormEvent,
 } from '../../services/storm.js'
 import { onBoardChanged } from '../../services/realtime.js'
+import { renderCategoryProgressHtml } from '../stormCategoryProgress.js'
 
 function calculateCapBonus(totalFreeVotes, nomineeCount, multiplier) {
   const total = Number(totalFreeVotes)
@@ -226,6 +227,7 @@ export function renderStormPanel(container, { adminCode, onToast }) {
                 ? `/ ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt (${pct}%)`
                 : 'lượt đã Done'
             }</div>
+            ${renderCategoryProgressHtml(currentStorm)}
           </div>
 
           <div class="storm-quick-actions">

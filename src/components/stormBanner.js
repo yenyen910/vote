@@ -1,6 +1,13 @@
 // src/components/stormBanner.js
 import { getStormStatus, getStormSchedule } from '../services/storm.js'
 import { onBoardChanged } from '../services/realtime.js'
+import { renderCategoryProgressHtml } from './stormCategoryProgress.js'
+
+const CATEGORY_META = [
+  { id: '26', name: 'Artist' },
+  { id: '27', name: 'Fandom' },
+  { id: '28', name: 'Fanmeeting' },
+]
 
 function formatCountdown(ms) {
   if (ms <= 0) return '00:00:00'
@@ -15,6 +22,23 @@ function formatHour(iso) {
   return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
 }
 
+function formatCategoryCountsText(status) {
+  const counts = status?.category_counts || {}
+  const caps = status?.category_caps || {}
+  const mult = Number(status?.configured_multiplier || 2)
+  const bonusPerTurn = Math.max(1, mult - 1)
+
+  return CATEGORY_META.map((category) => {
+    const done = Number(counts[category.id] || 0)
+    const capBonus = caps[category.id] != null ? Number(caps[category.id]) : null
+    const maxTurns = capBonus != null ? Math.floor(capBonus / bonusPerTurn) : null
+
+    return maxTurns != null
+      ? `${category.name}: ${done.toLocaleString('vi-VN')}/${maxTurns.toLocaleString('vi-VN')}`
+      : `${category.name}: ${done.toLocaleString('vi-VN')}`
+  }).join(' • ')
+}
+
 function pickNearestSchedule(schedule) {
   if (!schedule || !schedule.length) return null
   return (
@@ -24,11 +48,12 @@ function pickNearestSchedule(schedule) {
   )
 }
 
-function renderStickyScheduleBar(schedule, expanded) {
+function renderStickyScheduleBar(schedule, expanded, status) {
   if (!schedule || !schedule.length) return ''
 
   const nearest = pickNearestSchedule(schedule)
   const otherCount = Math.max(0, schedule.length - 1)
+  const catSummary = formatCategoryCountsText(status)
 
   const statusBadge =
     nearest.status === 'active'
@@ -69,7 +94,7 @@ function renderStickyScheduleBar(schedule, expanded) {
           <span>⚡ <strong>Lịch Bão gần nhất:</strong> ${formatHour(nearest.start_at)} – ${formatHour(nearest.end_at)}</span>
           <span class="storm-sched-mult">x${nearest.multiplier}</span>
           ${statusBadge}
-          <span class="muted" style="font-size:12px;">• Đã vote: <strong>${Number(nearest.done_count || 0).toLocaleString('vi-VN')}</strong> lượt</span>
+          <span class="muted" style="font-size:12px;">• Đã vote: <strong>${Number(status?.storm_done_count || 0).toLocaleString('vi-VN')}</strong> lượt (${catSummary})</span>
         </div>
         ${
           otherCount > 0
@@ -196,7 +221,7 @@ export function mountStormBanner(container) {
   function render() {
     if (!container) return
 
-    const fixedSchedHtml = renderStickyScheduleBar(schedule, expanded)
+    const fixedSchedHtml = renderStickyScheduleBar(schedule, expanded, state)
     let activeAlertHtml = ''
 
     if (state && state.phase !== 'none') {
@@ -228,9 +253,6 @@ export function mountStormBanner(container) {
       } else if (state.phase === 'active_bonus') {
         const remain = formatCountdown(endMs - now)
         const inFirstHour = now < firstHourEndMs
-        const pct = state.max_base_votes
-          ? Math.min(100, Math.round((state.storm_done_count / state.max_base_votes) * 100))
-          : null
 
         activeAlertHtml = `
           <div class="storm-banner storm-banner--active">
@@ -245,21 +267,14 @@ export function mountStormBanner(container) {
                   : `⚡ Đang tính điểm nhân <strong>x${state.effective_multiplier}</strong> cho đến khi chạm trần hoặc hết giờ Bão.`
               }
             </p>
-            ${
-              pct !== null
-                ? `
-              <div class="storm-progress-wrap">
-                <div class="storm-progress"><div class="storm-progress-bar" style="width:${pct}%"></div></div>
-                <small>Tiến độ chạm trần: ${Number(state.storm_done_count).toLocaleString('vi-VN')} / ${Number(state.max_base_votes).toLocaleString('vi-VN')} lượt (${pct}%)</small>
-              </div>`
-                : ''
-            }
+            ${renderCategoryProgressHtml(state)}
           </div>
         `
       } else if (state.phase === 'active_capped') {
         activeAlertHtml = `
           <div class="storm-banner storm-banner--capped">
             <div class="storm-banner-title">✅ ĐÃ CHẠM GIỚI HẠN BÃO VOTE (100%)</div>
+            ${renderCategoryProgressHtml(state)}
           </div>
         `
       }
