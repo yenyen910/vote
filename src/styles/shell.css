@@ -9,6 +9,7 @@
 .who-btn:hover, .who-btn[aria-expanded="true"] { background: rgba(255,255,255,.12); }
 .avatar { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: 50%; background: #fff; color: var(--primary); font-weight: 700; font-size: .9rem; }
 .role-tag { font-size: .75rem; padding: 0 var(--s-2); border-radius: 99px; background: rgba(255,255,255,.18); }
+.group-tag { background: var(--primary-light); color: var(--primary); }
 .caret { font-size: .7rem; opacity: .8; }
 
 .menu { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 50; min-width: 11rem; padding: var(--s-1); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(26, 30, 54, .18); display: grid; }

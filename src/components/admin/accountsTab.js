@@ -560,6 +560,7 @@ export function renderAccountsTab(el, user) {
   const bulkBar = h(
     'div',
     {
+      class: 'accounts-bulk-bar',
       style:
         'display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
     },
@@ -1340,6 +1341,7 @@ results.forEach((r, i) => {
       return h(
         'span',
         {
+          class: `account-progress-slot ${!r ? 'is-empty' : bad ? 'is-error' : 'is-done'}`,
           style:
             'display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#fef3c7;color:#92400e;',
         },

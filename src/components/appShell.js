@@ -2,6 +2,7 @@ import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
 import { mountStormBanner } from './stormBanner.js'
 import { mountActiveMembersHeaderBadge } from './activeMembersHeaderBadge.js'
+import { getTheme, toggleTheme } from '../utils/theme.js'
 
 const ROLE_LABELS = {
   [ROLES.ADMIN]: 'Admin',
@@ -29,6 +30,7 @@ export function renderShell(root, user, onLogout, menu = []) {
   const cleanupShell = () => {
     if (typeof stopActiveBadge === 'function') stopActiveBadge()
     if (typeof stopStormBanner === 'function') stopStormBanner()
+    document.removeEventListener('themechange', syncThemeLabel)
   }
 
   const handleLogout = () => {
@@ -51,11 +53,30 @@ export function renderShell(root, user, onLogout, menu = []) {
   const btn = h('button', { class: 'who-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => (pop.hidden ? open() : close()) },
     h('span', { class: 'avatar' }, avatarChar),
     h('span', { class: 'who-name' }, displayName || 'Tài khoản'),
-    groupTag ? h('span', { class: 'role-tag', style: 'background:#eef2ff; color:#283365;' }, groupTag) : null,
+    groupTag ? h('span', { class: 'role-tag group-tag' }, groupTag) : null,
     h('span', { class: 'role-tag' }, roleText),
     h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'))
   const who = h('div', { class: 'who' }, btn, pop)
 
+  const themeToggle = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost btn-xs theme-toggle-btn',
+      'aria-pressed': 'false',
+      onclick: toggleTheme,
+    },
+  )
+  function syncThemeLabel() {
+    const isDark = getTheme() === 'dark'
+    themeToggle.textContent = isDark ? '☀️ Sáng' : '🌙 Tối'
+    themeToggle.setAttribute('aria-pressed', String(isDark))
+    themeToggle.title = isDark ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'
+  }
+  document.addEventListener('themechange', syncThemeLabel)
+  syncThemeLabel()
+
+  headerRight.append(themeToggle)
   headerRight.append(who)
 
   const onDoc = (e) => { if (!who.contains(e.target)) close() }

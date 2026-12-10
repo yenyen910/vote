@@ -1,5 +1,6 @@
 /* Đổi màu / cỡ chữ / khoảng cách tại đây, cả web đổi theo */
 :root {
+  color-scheme: light;
   --primary: #283365;
   --primary-dark: #1c2450;
   --primary-light: #e9ecf6;
@@ -21,4 +22,29 @@
   --radius-sm: 6px;
   --s-1: .25rem; --s-2: .5rem; --s-3: 1rem; --s-4: 1.5rem; --s-5: 2.5rem;
   --font: 'Be Vietnam Pro', system-ui, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #7188f5;
+  --primary-dark: #5d73dc;
+  --primary-light: #202b4b;
+  --primary-soft: #17213a;
+
+  --ink: #e5e7eb;
+  --ink-soft: #a7b0c2;
+  --line: #334155;
+  --surface: #273349;
+  --bg: #0b1120;
+
+  --done: #4ade80;
+  --done-soft: #123425;
+  --countdown: #fbbf24;
+  --countdown-soft: #3a2c14;
+  --danger: #f87171;
+  --danger-soft: #3b1d26;
+  --badge-fb: #a5b4fc;
+  --badge-fb-soft: #202b4b;
+  --badge-web: #67e8f9;
+  --badge-web-soft: #12343a;
 }

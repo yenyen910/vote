@@ -6,6 +6,7 @@ import { getStormStatus } from '../services/storm.js'
 import { accountCard } from './accountCard.js'
 import { promptStormCategories } from './stormCategoryModal.js'
 import { toast } from './toast.js'
+import { EVENTS } from '../config/constants.js'
 
 const COOLDOWN_COLLAPSE_THRESHOLD_SEC = 5 * 60 // 300s
 
@@ -160,6 +161,7 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
         totpSecret: totpSecret || null,
         awardIds,
       })
+      document.dispatchEvent(new CustomEvent(EVENTS.DONE))
       toast(`Đã hoàn tất acc chỉ định ${acc.identifier || ''}`, 'ok')
       await broadcastBoardChanged('accounts')
       const nextList = await refresh(true)

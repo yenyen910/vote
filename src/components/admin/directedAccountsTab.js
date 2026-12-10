@@ -845,6 +845,7 @@ loadAll()
   const assignBar = h(
     'div',
     {
+      class: 'directed-accounts-assign-bar',
       style:
         'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;',
     },
@@ -1864,6 +1865,7 @@ loadAll()
       return h(
         'span',
         {
+          class: `account-progress-slot ${isError ? 'is-error' : done ? 'is-done' : 'is-empty'}`,
           title: isError ? `Báo khóa bởi ${lockInfo(a).by || '—'} (không cooldown)` : '',
           style: isError
             ? 'display:inline-block;padding:2px 6px;border-radius:6px;font-size:12px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;'

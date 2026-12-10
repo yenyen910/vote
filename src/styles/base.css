@@ -1,5 +1,11 @@
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; font: 400 1rem/1.5 var(--font); color: var(--ink); background: var(--bg); }
+body {
+  margin: 0;
+  font: 400 1rem/1.5 var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
 button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 

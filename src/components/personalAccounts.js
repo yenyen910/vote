@@ -3,6 +3,7 @@ import { addPersonalAccount, completePersonalAccount, deletePersonalAccount } fr
 import { accountCard } from './accountCard.js'
 import { openDialog } from './dialog.js'
 import { toast } from './toast.js'
+import { EVENTS } from '../config/constants.js'
 
 const ACTIVE_LIMIT = 2
 const PAGE_SIZE = 5
@@ -319,6 +320,7 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
     try {
       const awardIds = await getAwardIds?.()
       const nextState = await completePersonalAccount(id, awardIds)
+      document.dispatchEvent(new CustomEvent(EVENTS.DONE))
       await onDone?.()
       onStateChange(nextState)
     } catch (err) {

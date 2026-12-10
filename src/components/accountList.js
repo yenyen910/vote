@@ -59,8 +59,15 @@ export function mountAccountList(el, opts = {}) {
   let hasClickedStart = false
   let initialized = false
   let idleRemainingSec = 0
+  let idleDeadlineAt = 0
   let lastSessionCheckAt = 0
   const busy = new Set()
+
+  function setIdleTimer(sec) {
+    const s = Math.max(0, Number(sec) || 0)
+    idleRemainingSec = s
+    idleDeadlineAt = s > 0 ? Date.now() + s * 1000 : 0
+  }
 
   const personal = createPersonalSection({
     onStateChange: (nextState) => {
@@ -177,13 +184,14 @@ export function mountAccountList(el, opts = {}) {
         if (hasClickedStart && (checkSession || now - lastSessionCheckAt >= SESSION_SYNC_INTERVAL_MS)) {
           lastSessionCheckAt = now
           const check = await rpc('check_vote_session', { p_code: getCode() }).catch(() => null)
-          if (check && !check.session_active) {
+          const serverRem = Number(check?.remaining_seconds ?? idleRemainingSec)
+          if (check && (!check.session_active || serverRem <= 0)) {
             hasClickedStart = false
-            idleRemainingSec = 0
+            setIdleTimer(0)
             state = await stopSession().catch(() => state)
             toast(`Đã tự động dừng do quá ${IDLE_TIMEOUT_MIN} phút không có lượt Done nào.`, 'err')
           } else if (check) {
-            idleRemainingSec = Number(check.remaining_seconds || idleRemainingSec)
+            setIdleTimer(serverRem)
           }
         }
       }
@@ -202,14 +210,16 @@ export function mountAccountList(el, opts = {}) {
     render()
     try {
       hasClickedStart = true
-      idleRemainingSec = IDLE_TIMEOUT_SEC
+      setIdleTimer(IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
-      await rpc('start_vote_session', { p_code: getCode() }).catch(() => null)
       state = await startSession(activeType)
+      if (state?.remaining_seconds != null) {
+        setIdleTimer(state.remaining_seconds)
+      }
       error = ''
     } catch (e) {
       hasClickedStart = false
-      idleRemainingSec = 0
+      setIdleTimer(0)
       toast(e.message, 'err')
     } finally {
       toggling = false
@@ -223,8 +233,7 @@ export function mountAccountList(el, opts = {}) {
     render()
     try {
       hasClickedStart = false
-      idleRemainingSec = 0
-      await rpc('stop_vote_session', { p_code: getCode(), p_reason: reason }).catch(() => null)
+      setIdleTimer(0)
       state = await stopSession()
       if (!silent) {
         if (reason === 'timeout') {
@@ -250,7 +259,7 @@ export function mountAccountList(el, opts = {}) {
       if (!awardIds) return
 
       state = await completeAccount(id, activeType, totpSecret, awardIds)
-      idleRemainingSec = IDLE_TIMEOUT_SEC
+      setIdleTimer(state?.remaining_seconds ?? IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
       if (typeof opts.onCommonDone === 'function') {
@@ -270,7 +279,7 @@ export function mountAccountList(el, opts = {}) {
     render()
     try {
       state = await reportMailError(info.id, info.error_reason, info.error_code, activeType)
-      idleRemainingSec = IDLE_TIMEOUT_SEC
+      setIdleTimer(state?.remaining_seconds ?? IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
       toast(`Đã báo lỗi ${info.identifier} (${info.error_reason})`, 'ok')
     } catch (err) {
@@ -289,8 +298,8 @@ export function mountAccountList(el, opts = {}) {
 
     if (state?.personal_accounts?.length) personal.tick()
 
-    if (hasClickedStart && state?.is_active && idleRemainingSec > 0) {
-      idleRemainingSec -= 1
+    if (hasClickedStart && state?.is_active && idleDeadlineAt > 0) {
+      idleRemainingSec = Math.max(0, Math.ceil((idleDeadlineAt - Date.now()) / 1000))
       updateIdleBadge(true)
       if (idleRemainingSec === 0) {
         handleStop('timeout')

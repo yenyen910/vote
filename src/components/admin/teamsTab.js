@@ -80,6 +80,7 @@ export function renderTeamsTab(root) {
     return h(
       'div',
       {
+        class: 'team-metric-box',
         style:
           'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 11px;display:flex;flex-direction:column;gap:4px;min-width:0;box-sizing:border-box;',
       },
@@ -117,6 +118,7 @@ export function renderTeamsTab(root) {
         ? h(
             'span',
             {
+              class: 'team-bonus-pill',
               style:
                 'align-self:flex-start;max-width:100%;box-sizing:border-box;margin-top:2px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:3px 8px;border-radius:8px;font-size:0.72rem;font-weight:600;line-height:1.25;white-space:normal;word-break:break-word;',
             },

@@ -617,6 +617,7 @@ export function renderSubgroupsTab(container, user) {
           h(
             'span',
             {
+              class: 'subgroup-member-chip',
               style:
                 'display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:#f1f5f9; border:1px solid #cbd5e1; font-size:12px;',
             },

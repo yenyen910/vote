@@ -28,6 +28,69 @@ function copyBtn(value, what) {
   return btn
 }
 
+function getUserLabel(user) {
+  const record = Array.isArray(user) ? user[0] : user
+  if (!record || typeof record !== 'object') return ''
+  const nested = record.users || record.user || record.reporter || record.member || record
+  const profile = Array.isArray(nested) ? nested[0] : nested
+  if (!profile || typeof profile !== 'object') return ''
+  return String(
+    profile.name ||
+    profile.full_name ||
+    profile.code ||
+    profile.user_code ||
+    profile.member_code ||
+    '',
+  ).trim()
+}
+
+function getLatestErrorAssignment(item) {
+  const assignments = [
+    ...(Array.isArray(item?.assignments) ? item.assignments : []),
+    ...(Array.isArray(item?.records) ? item.records : []),
+  ].filter((assignment) => String(assignment?.status || '').toLowerCase() === 'error')
+
+  if (!assignments.length) return null
+
+  const timestamped = assignments
+    .map((assignment) => ({
+      assignment,
+      time: Date.parse(
+        assignment?.error_reported_at ||
+        assignment?.reported_at ||
+        assignment?.event_at ||
+        assignment?.created_at ||
+        assignment?.checked_at ||
+        '',
+      ),
+    }))
+    .filter(({ time }) => Number.isFinite(time))
+
+  if (!timestamped.length) return assignments[assignments.length - 1]
+  return timestamped.reduce((latest, candidate) => candidate.time > latest.time ? candidate : latest).assignment
+}
+
+function getErrorReporterLabel(item) {
+  const reporter = item?.error_reported_by
+  const latestError = getLatestErrorAssignment(item)
+  const labels = [
+    item?.error_reported_by_name,
+    item?.error_reported_by_code,
+    getUserLabel(reporter),
+    latestError?.reporter_name,
+    latestError?.member_name,
+    latestError?.user_name,
+    latestError?.reporter_code,
+    latestError?.member_code,
+    latestError?.user_code,
+    getUserLabel(latestError?.error_reported_by),
+    getUserLabel(latestError?.reporter),
+    getUserLabel(latestError?.user),
+    getUserLabel(latestError?.member),
+  ]
+  return labels.find((label) => typeof label === 'string' && label.trim()) || 'Thành viên'
+}
+
 // Thẻ gọn: hỗ trợ kho chung, cá nhân sẵn sàng, cá nhân đang đếm ngược + 2FA TOTP
 export function accountCard(
   item,
@@ -80,7 +143,7 @@ export function accountCard(
           class: 'lock-meta',
           style: 'font-size:12px;color:#b91c1c;margin-top:4px;line-height:1.4;',
         },
-        h('div', {}, h('strong', {}, 'Báo bởi: '), item.reported_by_name || item.error_reported_by_name || 'Thành viên'),
+        h('div', {}, h('strong', {}, 'Báo bởi: '), getErrorReporterLabel(item)),
         h('div', {}, h('strong', {}, 'Lý do: '), item.error_reason || item.error_code || 'Không có lý do'),
       ),
     )
