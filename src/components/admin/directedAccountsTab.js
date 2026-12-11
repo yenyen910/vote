@@ -532,7 +532,6 @@ loadAll()
 
       while (total == null || offset < total) {
         const res = await rpcAuthed('admin_list_directed_accounts', {
-          p_code: user?.code || null,
           p_date: f.date,
           p_limit: exportLimit,
           p_offset: offset,
@@ -540,7 +539,7 @@ loadAll()
           p_type: f.type || null,
           p_state: f.state || null,
           p_isassigned: true,
-        })
+        }, { logoutOnInvalidCode: false })
         const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
         const rawTotal = Array.isArray(res)
           ? list[0]?.total_count

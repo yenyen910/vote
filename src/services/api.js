@@ -56,12 +56,17 @@ export async function rpc(fn, params = {}) {
 }
 
 // Tự gắn mã đăng nhập. Mã bị xóa/đổi -> đăng xuất.
-export async function rpcAuthed(fn, params = {}) {
-  if (!getCode()) throw Object.assign(new Error('Chưa đăng nhập'), { key: 'NO_SESSION' })
+export async function rpcAuthed(fn, params = {}, options = {}) {
+  const { logoutOnInvalidCode = true } = options
+  const sessionCode = getCode()
+  if (!sessionCode) throw Object.assign(new Error('Chưa đăng nhập'), { key: 'NO_SESSION' })
+  const cleanParams = { ...params }
+  if (!cleanParams.p_code) cleanParams.p_code = sessionCode
+
   try {
-    return await rpc(fn, { p_code: getCode(), ...params })
+    return await rpc(fn, cleanParams)
   } catch (e) {
-    if (e.key === 'INVALID_CODE') { clearCode(); location.reload() }
+    if (e.key === 'INVALID_CODE' && logoutOnInvalidCode) { clearCode(); location.reload() }
     throw e
   }
 }

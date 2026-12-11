@@ -24,6 +24,29 @@ function formatViShortDate(isoDate) {
   return d && m ? `${d}/${m}` : isoDate
 }
 
+function getCooldownUntil(row) {
+  const raw =
+    row?.available_at ??
+    row?.account_available_at ??
+    row?.cooldown_until ??
+    row?.cooldown_ends_at ??
+    null
+  if (!raw) return null
+  const ts = new Date(raw).getTime()
+  return Number.isNaN(ts) ? null : ts
+}
+
+function isAccountInCooldown(row) {
+  const accStatus = String(
+    row?.account_status ?? row?.status_account ?? row?.acc_status ?? ''
+  ).toLowerCase()
+  if (['locked', 'disabled', 'error', 'checkpoint', 'off'].includes(accStatus)) {
+    return false
+  }
+  const untilMs = getCooldownUntil(row)
+  return untilMs === null || untilMs > Date.now()
+}
+
 function sortReviewRows(list, sortBy) {
   const arr = [...(list || [])]
   const getTime = (item) => {
@@ -214,9 +237,13 @@ export function renderReviewTab(container, user) {
   )
   container.append(wrap)
 
+  function getActiveCooldownRows() {
+    return rawRows.filter(isAccountInCooldown)
+  }
+
   function getSortedRows() {
     if (!sortDirty) return sortedCache
-    sortedCache = sortReviewRows(rawRows, sortBy)
+    sortedCache = sortReviewRows(getActiveCooldownRows(), sortBy)
     sortDirty = false
     return sortedCache
   }
@@ -711,13 +738,18 @@ export function renderReviewTab(container, user) {
   }
 
   function renderTable() {
-    if (!rawRows.length) {
-      listWrap.replaceChildren(h('p', { class: 'notice' }, 'Không có lượt vote nào trong bộ lọc này.'))
+    const sortedRows = getSortedRows()
+    statusLine.textContent = `Ngày ${selectedDate} — Tổng ${sortedRows.length} lượt vote đang cooldown (${PAGE_SIZE} acc / trang).`
+    statusLine.className = 'notice'
+
+    if (!sortedRows.length) {
+      listWrap.replaceChildren(
+        h('p', { class: 'notice' }, 'Không có lượt vote nào đang trong thời gian cooldown.')
+      )
       pagerWrap.replaceChildren()
       return
     }
 
-    const sortedRows = getSortedRows()
     const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE))
     if (page > totalPages) page = totalPages
 
@@ -817,8 +849,6 @@ export function renderReviewTab(container, user) {
       if (!alive || my !== seq) return
       rawRows = Array.isArray(data) ? data : []
       sortDirty = true
-      statusLine.textContent = `Ngày ${selectedDate} — Tổng ${rawRows.length} lượt vote (${PAGE_SIZE} acc / trang).`
-      statusLine.className = 'notice'
       renderTable()
     } catch (err) {
       if (!alive || my !== seq) return
@@ -839,10 +869,20 @@ export function renderReviewTab(container, user) {
     if (alive && !document.hidden) load()
   }, 60_000)
 
+  const cooldownWatchTimer = setInterval(() => {
+    if (!alive || document.hidden || !rawRows.length) return
+    const activeCount = getActiveCooldownRows().length
+    if (activeCount !== sortedCache.length) {
+      sortDirty = true
+      renderTable()
+    }
+  }, 5000)
+
   return () => {
     alive = false
     if (activeModalClose) activeModalClose(null)
     clearInterval(timer)
+    clearInterval(cooldownWatchTimer)
     clearTimeout(rtTimer)
     unsubRealtime()
   }
