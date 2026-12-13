@@ -1,35 +1,35 @@
 import {
-  getStormStatus,
-  getStormSchedule,
-  adminCreateStormEvent,
-  adminUpdateStormEvent,
-  adminDeleteStormEvent,
-  setStormCategoryCaps,
+  fetchStormStatusV2,
+  fetchStormHistory,
+  createStormWindow,
+  setStormWindowActive,
+  deleteStormWindow,
+  STORM_CATEGORY_ORDER,
+  STORM_CATEGORY_LABELS,
+  formatStormLine,
 } from '../../services/storm.js'
 import { onBoardChanged } from '../../services/realtime.js'
-import { renderCategoryProgressHtml } from '../stormCategoryProgress.js'
 
-function calculateCapBonus(totalFreeVotes, nomineeCount, multiplier) {
-  const total = Number(totalFreeVotes)
-  const nominees = Number(nomineeCount)
-  const mult = Number(multiplier) || 3
-  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(nominees) || nominees <= 0) {
-    return null
+function formatVoteSummaryHtml(categories) {
+  if (!categories || typeof categories !== 'object') {
+    return '<span class="muted">Chưa có dữ liệu theo hạng mục</span>'
   }
-  const rate = mult === 5 ? 0.15 : 0.1
-  return Math.round((total / nominees) * rate)
-}
 
-async function fetchWeYoungCategoryStats() {
-  const apiUrl = import.meta.env.VITE_WEYOUNG_API_URL
-  if (!apiUrl) return null
-  const res = await fetch(apiUrl)
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = await res.json()
-  const totalFreeVotes = Number(data?.totalFreeVotes ?? data?.total_free_votes ?? 0)
-  const nomineeCount = Number(data?.nomineeCount ?? data?.nominee_count ?? 0)
-  if (!totalFreeVotes || !nomineeCount) return null
-  return { totalFreeVotes, nomineeCount }
+  let totalBase = 0
+  let totalBonus = 0
+  let totalVotes = 0
+  const rows = STORM_CATEGORY_ORDER.map((key) => {
+    const stats = categories[key] || { base: 0, bonus: 0, total: 0 }
+    const base = Number(stats.base) || 0
+    const bonus = Number(stats.bonus) || 0
+    const total = Number(stats.total ?? base + bonus) || 0
+    totalBase += base
+    totalBonus += bonus
+    totalVotes += total
+    return `${STORM_CATEGORY_LABELS[key]}: ${formatStormLine(stats)}`
+  })
+
+  return `<div>${rows.join('<br>')}<strong>Tổng đợt: ${totalBase.toLocaleString('vi-VN')} lượt (+${totalBonus.toLocaleString('vi-VN')} bonus) = ${totalVotes.toLocaleString('vi-VN')} vote</strong></div>`
 }
 
 function formatTime(iso) {
@@ -47,28 +47,6 @@ function toLocalDatetimeInput(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export function renderManualCapsFormHtml(storm) {
-  const caps = storm?.category_caps || {}
-  const stormId = storm?.storm_id ?? storm?.id ?? ''
-  return `
-    <form data-manual-caps-form data-storm-id="${stormId}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
-      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
-        <span><strong>Trần Artist</strong> (điểm thưởng)</span>
-        <input type="number" min="0" step="1" name="cap26" value="${caps['26'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
-        <span><strong>Trần Fandom</strong> (điểm thưởng)</span>
-        <input type="number" min="0" step="1" name="cap27" value="${caps['27'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
-      </label>
-      <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">
-        <span><strong>Trần Fanmeeting</strong> (điểm thưởng)</span>
-        <input type="number" min="0" step="1" name="cap28" value="${caps['28'] ?? ''}" placeholder="Bỏ trống = không giới hạn" style="width:165px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;" />
-      </label>
-      <button type="submit" class="btn btn-primary" style="height:34px;">💾 Áp dụng trần</button>
-    </form>
-  `
-}
-
 export function renderStormPanel(container, { adminCode, onToast }) {
   let currentStorm = null
   let scheduleList = []
@@ -81,7 +59,7 @@ export function renderStormPanel(container, { adminCode, onToast }) {
 
   if (!container) return () => {}
 
-  const defaultStart = new Date(Date.now() + 30 * 60 * 1000)
+  const defaultStart = new Date()
   container.innerHTML = `
     <div class="storm-panel">
       <div class="storm-panel-header">
@@ -97,53 +75,28 @@ export function renderStormPanel(container, { adminCode, onToast }) {
           <div class="storm-field">
             <label for="stormStartAt">1. Thời gian bắt đầu (T_start)</label>
             <input type="datetime-local" id="stormStartAt" value="${toLocalDatetimeInput(defaultStart)}" required />
+          </div>
+
+          <div class="storm-field">
+            <label for="stormDurationHours">2. Thời lượng (giờ)</label>
+            <input type="number" id="stormDurationHours" min="1" max="72" step="1" value="2" required />
             <small id="stormEndPreview" class="storm-hint"></small>
           </div>
 
           <div class="storm-field">
-            <label>2. Loại Bão Vote (Hệ số nhân)</label>
+            <label>3. Hệ số nhân</label>
             <div class="storm-mult-group" id="stormMultGroup">
               ${[2, 3, 5]
                 .map((m) => `
                   <label class="storm-mult-pill">
                     <input type="radio" name="stormMultiplier" value="${m}" ${m === 3 ? 'checked' : ''} />
-                    <span>x${m}${m === 5 ? ' (Siêu Bão)' : ''}</span>
+                    <span>x${m}</span>
                   </label>
                 `)
                 .join('')}
             </div>
           </div>
 
-          <div class="storm-field">
-            <label for="stormCapBonus">3. Mức trần cộng thêm tối đa (Để trống nếu chờ giờ G chốt)</label>
-            <input type="number" id="stormCapBonus" min="0" placeholder="VD: 20000 (hoặc để trống)" />
-            <details class="storm-calc-helper">
-              <summary>Tính nhanh trần từ số liệu hạng mục</summary>
-              <div class="storm-calc-row">
-                <input type="number" id="calcTotalVotes" placeholder="Tổng vote free hạng mục" />
-                <input type="number" id="calcNominees" placeholder="Số đề cử" />
-                <button type="button" class="btn btn-secondary" id="btnCalcCap">Tính trần</button>
-              </div>
-            </details>
-          </div>
-
-          <div class="storm-field">
-            <label>4. Đóng băng chờ Bão (Giữ acc ăn 2 lượt trong khung 5h)</label>
-            <label class="storm-toggle">
-              <input type="checkbox" id="stormFreezeEnabled" checked />
-              <span>Bật hỗ trợ giữ acc trước giờ Bão (từ T_start - 4h)</span>
-            </label>
-            <div id="stormFreezeModeWrapper" class="storm-radio-stack">
-              <label>
-                <input type="radio" name="stormFreezeMode" value="soft" checked />
-                <strong>Chế độ 1 (Khuyến nghị mềm):</strong> Hiện banner cảnh báo vàng khuyên member đợi giờ Bão.
-              </label>
-              <label>
-                <input type="radio" name="stormFreezeMode" value="hard" />
-                <strong>Chế độ 2 (Khóa cứng tự động):</strong> Tạm khóa phát acc mới đối với acc đủ điều kiện ăn 2 lượt Bão.
-              </label>
-            </div>
-          </div>
         </div>
 
         <button type="submit" class="btn btn-primary storm-submit">Confirm Add Bão Vote</button>
@@ -157,9 +110,8 @@ export function renderStormPanel(container, { adminCode, onToast }) {
   const scheduleSlot = container.querySelector('#stormScheduleSlot')
   const formTitleEl = container.querySelector('#stormFormTitle')
   const startInput = container.querySelector('#stormStartAt')
+  const durationInput = container.querySelector('#stormDurationHours')
   const endPreview = container.querySelector('#stormEndPreview')
-  const freezeCheck = container.querySelector('#stormFreezeEnabled')
-  const freezeWrapper = container.querySelector('#stormFreezeModeWrapper')
 
   function renderScheduleTable() {
     if (!scheduleList.length) {
@@ -181,9 +133,9 @@ export function renderStormPanel(container, { adminCode, onToast }) {
                 <th>Khung giờ</th>
                 <th>Hệ số</th>
                 <th>Trạng thái</th>
-                <th>Đã vote</th>
-                <th>Trần cộng thêm</th>
-                <th>Đóng băng</th>
+                <th>Thời lượng</th>
+                <th>Thống kê lượt vote</th>
+                <th>Bật/tắt</th>
                 <th></th>
               </tr>
             </thead>
@@ -196,14 +148,15 @@ export function renderStormPanel(container, { adminCode, onToast }) {
                       : item.status === 'upcoming'
                       ? '<span class="storm-pill storm-pill--upcoming">⏰ Sắp tới</span>'
                       : '<span class="storm-pill storm-pill--ended">Đã kết thúc</span>'
+                  const enabled = item.enabled !== false
                   return `
                     <tr>
                       <td><strong>${formatTime(item.start_at)}</strong> → ${formatTime(item.end_at)}</td>
                       <td><strong>x${item.multiplier}</strong></td>
                       <td>${statusLabel}</td>
-                      <td>${Number(item.done_count || 0).toLocaleString('vi-VN')} lượt</td>
-                      <td>${item.cap_bonus != null ? `${Number(item.cap_bonus).toLocaleString('vi-VN')} điểm` : 'Không giới hạn'}</td>
-                      <td>${item.freeze_mode || 'off'}</td>
+                      <td>${Number(item.duration_hours || 0)} giờ</td>
+                      <td>${formatVoteSummaryHtml(item.categories)}</td>
+                      <td><button type="button" class="btn btn-ghost btn-sm" data-toggle-storm="${item.id}" data-enabled="${enabled}">${enabled ? 'Tắt' : 'Bật'}</button></td>
                       <td>
                         <button type="button" class="btn btn-ghost btn-sm btn-text-danger" data-delete-storm="${item.id}">
                           Xóa
@@ -221,57 +174,22 @@ export function renderStormPanel(container, { adminCode, onToast }) {
   }
 
   function render() {
-    const hasActive = currentStorm && currentStorm.phase !== 'none'
+    const hasActive = currentStorm?.has_storm === true
     if (formTitleEl) {
-      formTitleEl.textContent = hasActive
-        ? 'Tạo lịch Bão Vote mới (sẽ thay thế lịch hiện tại)'
-        : 'Tạo khung giờ Bão Vote mới'
+      formTitleEl.textContent = 'Tạo khung giờ Bão Vote mới'
     }
 
     if (!hasActive) {
       activeSlot.innerHTML = ''
     } else {
-      const pct = currentStorm.max_base_votes
-        ? Math.min(100, Math.round((currentStorm.storm_done_count / currentStorm.max_base_votes) * 100))
-        : 0
+      const isRunning = currentStorm.is_running === true
       activeSlot.innerHTML = `
         <div class="storm-active-box">
           <div class="storm-metrics">
-            <div><strong>Khung giờ:</strong> ${formatTime(currentStorm.start_at)} → ${formatTime(currentStorm.end_at)} (5 tiếng)</div>
-            <div><strong>Hệ số cấu hình:</strong> x${currentStorm.configured_multiplier}
-              (Đang áp dụng: <strong>x${currentStorm.effective_multiplier}</strong>)</div>
-            <div><strong>Mức trần cộng thêm:</strong> ${
-              currentStorm.cap_bonus !== null
-                ? `${Number(currentStorm.cap_bonus).toLocaleString('vi-VN')} điểm (Tối đa ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt gốc)`
-                : '<em>Chưa chốt (Chờ giờ G nhập/quét)</em>'
-            }</div>
-            <div><strong>Tiến độ Bão:</strong> ${Number(currentStorm.storm_done_count).toLocaleString('vi-VN')} ${
-              currentStorm.max_base_votes
-                ? `/ ${Number(currentStorm.max_base_votes).toLocaleString('vi-VN')} lượt (${pct}%)`
-                : 'lượt đã Done'
-            }</div>
-            ${renderCategoryProgressHtml(currentStorm)}
-          </div>
-          ${renderManualCapsFormHtml(currentStorm)}
-
-          <div class="storm-quick-actions">
-            <div class="storm-inline-group">
-              <label>Chốt / Cập nhật trần điểm thưởng:</label>
-              <input type="number" id="stormUpdateCapInput" placeholder="VD: 20000" value="${currentStorm.cap_bonus ?? ''}" />
-              <button type="button" class="btn btn-primary" id="btnUpdateCap">Chốt trần</button>
-              <button type="button" class="btn btn-secondary" id="btnFetchApiCap" title="Quét tự động khi có API">Quét API</button>
-            </div>
-
-            <div class="storm-inline-group">
-              <label>Chế độ đóng băng chờ Bão:</label>
-              <select id="stormUpdateFreezeSelect">
-                <option value="off" ${currentStorm.freeze_mode === 'off' ? 'selected' : ''}>Tắt đóng băng</option>
-                <option value="soft" ${currentStorm.freeze_mode === 'soft' ? 'selected' : ''}>Chế độ 1: Khuyến nghị mềm (Banner vàng)</option>
-                <option value="hard" ${currentStorm.freeze_mode === 'hard' ? 'selected' : ''}>Chế độ 2: Khóa cứng tự động kho chung</option>
-              </select>
-              <button type="button" class="btn btn-secondary" id="btnUpdateFreeze">Lưu chế độ</button>
-              <button type="button" class="btn btn-danger" id="btnCancelStorm">Kết thúc / Hủy Bão</button>
-            </div>
+            <div><strong>Khung giờ:</strong> ${formatTime(currentStorm.start_at)} → ${formatTime(currentStorm.end_at)} (${Number(currentStorm.duration_hours || 0)} giờ)</div>
+            <div><strong>Hệ số nhân:</strong> x${currentStorm.multiplier}</div>
+            <div><strong>Trạng thái:</strong> ${isRunning ? 'Đang chạy' : 'Sắp tới'}</div>
+            <div><strong>Thống kê lượt vote:</strong> ${formatVoteSummaryHtml(currentStorm.categories)}</div>
           </div>
         </div>
       `
@@ -282,43 +200,25 @@ export function renderStormPanel(container, { adminCode, onToast }) {
   }
 
   function bindFormEvents() {
-    const startInput = container.querySelector('#stormStartAt')
-    const endPreview = container.querySelector('#stormEndPreview')
     const updateEndPreview = () => {
-      if (!startInput?.value) {
+      if (!startInput.value || !durationInput.value) {
         endPreview.textContent = ''
         return
       }
       const start = new Date(startInput.value)
-      if (Number.isNaN(start.getTime())) {
-        endPreview.textContent = 'Thời gian chưa hợp lệ'
+      const durationHours = Number(durationInput.value)
+      if (Number.isNaN(start.getTime()) || !Number.isFinite(durationHours) || durationHours <= 0) {
+        endPreview.textContent = 'Vui lòng nhập giờ bắt đầu và thời lượng hợp lệ'
         return
       }
-      const end = new Date(start.getTime() + 5 * 3600 * 1000)
-      endPreview.textContent = `Giờ kết thúc tự động (+5h): ${formatTime(end.toISOString())}`
+      const end = new Date(start.getTime() + durationHours * 3600 * 1000)
+      endPreview.textContent = `Giờ kết thúc tự động (+${durationHours}h): ${formatTime(end.toISOString())}`
     }
     updateEndPreview()
     startInput?.addEventListener('input', updateEndPreview)
     startInput?.addEventListener('change', updateEndPreview)
-
-    const freezeCheck = container.querySelector('#stormFreezeEnabled')
-    const freezeWrapper = container.querySelector('#stormFreezeModeWrapper')
-    freezeCheck?.addEventListener('change', () => {
-      freezeWrapper.style.display = freezeCheck.checked ? 'flex' : 'none'
-    })
-
-    container.querySelector('#btnCalcCap')?.addEventListener('click', () => {
-      const total = container.querySelector('#calcTotalVotes')?.value
-      const nominees = container.querySelector('#calcNominees')?.value
-      const mult = container.querySelector('input[name="stormMultiplier"]:checked')?.value || 3
-      const cap = calculateCapBonus(total, nominees, mult)
-      if (cap === null) {
-        notify('Vui lòng nhập Tổng vote và Số đề cử hợp lệ', 'error')
-        return
-      }
-      container.querySelector('#stormCapBonus').value = cap
-      notify(`Đã tính mức trần (${mult === '5' ? '15%' : '10%'}): ${cap.toLocaleString('vi-VN')} điểm`)
-    })
+    durationInput?.addEventListener('input', updateEndPreview)
+    durationInput?.addEventListener('change', updateEndPreview)
 
     container.querySelector('#stormCreateForm')?.addEventListener('submit', async (e) => {
       e.preventDefault()
@@ -328,50 +228,25 @@ export function renderStormPanel(container, { adminCode, onToast }) {
         startInput?.focus()
         return
       }
+      const durationHours = Number(durationInput?.value)
+      if (!Number.isFinite(durationHours) || durationHours <= 0) {
+        notify('Vui lòng nhập thời lượng Bão Vote hợp lệ', 'error')
+        durationInput?.focus()
+        return
+      }
       try {
-        const startIso = parsedStart.toISOString()
         const multiplier = Number(container.querySelector('input[name="stormMultiplier"]:checked').value)
-        const capRaw = container.querySelector('#stormCapBonus').value.trim()
-        const freezeEnabled = freezeCheck.checked
-        const freezeMode = freezeEnabled
-          ? container.querySelector('input[name="stormFreezeMode"]:checked').value
-          : 'off'
-        currentStorm = await adminCreateStormEvent({
-          adminCode,
-          startAtIso: startIso,
+        const createdStorm = await createStormWindow({
+          code: adminCode,
+          startAt: parsedStart,
+          durationHours,
           multiplier,
-          capBonus: capRaw === '' ? null : Number(capRaw),
-          freezeMode,
         })
+        currentStorm = createdStorm
         notify('Đã tạo lịch Bão Vote thành công!', 'success')
         await loadAndRender()
       } catch (err) {
         notify(`Lỗi tạo Bão Vote: ${err.message}`, 'error')
-      }
-    })
-
-    activeSlot.addEventListener('submit', async (e) => {
-      const target = e.target
-      if (!(target instanceof HTMLFormElement) || !target.matches('[data-manual-caps-form]')) return
-      e.preventDefault()
-
-      const form = target
-      const formData = new FormData(form)
-      const submitBtn = form.querySelector('button[type="submit"]')
-      if (submitBtn) submitBtn.disabled = true
-
-      try {
-        await setStormCategoryCaps(form.dataset.stormId, {
-          cap26: formData.get('cap26'),
-          cap27: formData.get('cap27'),
-          cap28: formData.get('cap28'),
-        })
-        notify('Đã lưu trần cho các hạng mục.', 'success')
-        await loadAndRender()
-      } catch (err) {
-        notify(`Lỗi lưu trần: ${err.message || err}`, 'error')
-      } finally {
-        if (submitBtn?.isConnected) submitBtn.disabled = false
       }
     })
   }
@@ -382,86 +257,31 @@ export function renderStormPanel(container, { adminCode, onToast }) {
       formEventsBound = true
     }
 
-    container.querySelector('#btnUpdateCap')?.addEventListener('click', async () => {
-      const val = container.querySelector('#stormUpdateCapInput')?.value.trim()
-      if (val === '') {
-        notify('Nhập con số trần điểm thưởng trước khi bấm Chốt trần', 'error')
-        return
-      }
-      try {
-        currentStorm = await adminUpdateStormEvent({
-          adminCode,
-          stormId: currentStorm.storm_id,
-          capBonus: Number(val),
-        })
-        notify('Đã chốt mức trần Bão Vote!', 'success')
-        await loadAndRender()
-      } catch (err) {
-        notify(`Lỗi cập nhật trần: ${err.message}`, 'error')
-      }
-    })
-
-    container.querySelector('#btnFetchApiCap')?.addEventListener('click', async () => {
-      try {
-        const stats = await fetchWeYoungCategoryStats()
-        if (!stats) {
-          notify('Chưa gắn URL API WeYoung (VITE_WEYOUNG_API_URL). Vui lòng nhập tay ô bên cạnh.', 'info')
-          return
-        }
-        const cap = calculateCapBonus(
-          stats.totalFreeVotes,
-          stats.nomineeCount,
-          currentStorm.configured_multiplier
-        )
-        if (cap !== null) {
-          currentStorm = await adminUpdateStormEvent({
-            adminCode,
-            stormId: currentStorm.storm_id,
-            capBonus: cap,
+    container.querySelectorAll('[data-toggle-storm]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const enabled = btn.dataset.enabled === 'true'
+        const stormId = btn.dataset.toggleStorm
+        btn.disabled = true
+        try {
+          await setStormWindowActive({
+            code: adminCode,
+            stormId,
+            isActive: !enabled,
           })
-          notify(`Đã tự động chốt trần từ API: ${cap.toLocaleString('vi-VN')} điểm`, 'success')
+          notify(!enabled ? 'Đã bật Bão Vote.' : 'Đã tắt Bão Vote.', 'info')
           await loadAndRender()
+        } catch (err) {
+          notify(`Lỗi cập nhật trạng thái Bão Vote: ${err.message}`, 'error')
+          if (btn.isConnected) btn.disabled = false
         }
-      } catch (err) {
-        notify(`Lỗi quét API: ${err.message}`, 'error')
-      }
-    })
-
-    container.querySelector('#btnUpdateFreeze')?.addEventListener('click', async () => {
-      const mode = container.querySelector('#stormUpdateFreezeSelect')?.value
-      try {
-        currentStorm = await adminUpdateStormEvent({
-          adminCode,
-          stormId: currentStorm.storm_id,
-          freezeMode: mode,
-        })
-        notify('Đã cập nhật chế độ đóng băng!', 'success')
-        await loadAndRender()
-      } catch (err) {
-        notify(`Lỗi cập nhật: ${err.message}`, 'error')
-      }
-    })
-
-    container.querySelector('#btnCancelStorm')?.addEventListener('click', async () => {
-      if (!confirm('Xác nhận kết thúc đợt Bão Vote này và mở lại toàn bộ kho?')) return
-      try {
-        currentStorm = await adminUpdateStormEvent({
-          adminCode,
-          stormId: currentStorm.storm_id,
-          isActive: false,
-        })
-        notify('Đã kết thúc Bão Vote.', 'info')
-        await loadAndRender()
-      } catch (err) {
-        notify(`Lỗi: ${err.message}`, 'error')
-      }
+      })
     })
 
     container.querySelectorAll('[data-delete-storm]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!confirm('Xóa hẳn khung giờ Bão Vote này khỏi database?')) return
         try {
-          await adminDeleteStormEvent({ adminCode, stormId: btn.dataset.deleteStorm })
+          await deleteStormWindow({ code: adminCode, stormId: btn.dataset.deleteStorm })
           notify('Đã xóa khung giờ Bão Vote!', 'success')
           await loadAndRender()
         } catch (err) {
@@ -473,13 +293,13 @@ export function renderStormPanel(container, { adminCode, onToast }) {
 
   async function loadAndRender() {
     try {
-      const [st, sched] = await Promise.all([
-        getStormStatus(),
-        getStormSchedule().catch(() => []),
+      const [st, history] = await Promise.all([
+        fetchStormStatusV2(),
+        fetchStormHistory({ code: adminCode }),
       ])
       if (!alive) return
       currentStorm = st
-      scheduleList = Array.isArray(sched) ? sched : []
+      scheduleList = history
       render()
     } catch (err) {
       if (!alive) return

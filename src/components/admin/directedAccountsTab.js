@@ -1387,11 +1387,10 @@ loadAll()
       await executeDoneBatch({
         items: accounts,
         triggerBtn,
-        runOneFn: (account, awardIds) => completeDirectedAssignment({
+        runOneFn: (account) => completeDirectedAssignment({
           assignmentId: account.assignment_id || account.id || null,
           accountId: account.account_id || account.id,
           totpSecret: normalizeTotpSecret(account.totp_secret || ''),
-          awardIds,
         }),
         onItemDone: (_nextState, account) => {
           completedIds.push(account.id)

@@ -2,9 +2,7 @@ import { h } from '../utils/dom.js'
 import { rpcAuthed } from '../services/api.js'
 import { completeDirectedAssignment, reportDirectedAccountError } from '../services/member.js'
 import { broadcastBoardChanged, onBoardChanged } from '../services/realtime.js'
-import { getStormStatus } from '../services/storm.js'
 import { accountCard } from './accountCard.js'
-import { promptStormCategories } from './stormCategoryModal.js'
 import { toast } from './toast.js'
 import { EVENTS } from '../config/constants.js'
 
@@ -151,15 +149,10 @@ export function mountDirectedWorkBox(hostEl, opts = {}) {
     userToggledFrame = false
     render()
     try {
-      const stormStatus = await getStormStatus()
-      const awardIds = await promptStormCategories(stormStatus)
-      if (!awardIds) return
-
       await completeDirectedAssignment({
         assignmentId: acc.assignment_id ?? null,
         accountId: acc.id,
         totpSecret: totpSecret || null,
-        awardIds,
       })
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
       toast(`Đã hoàn tất acc chỉ định ${acc.identifier || ''}`, 'ok')

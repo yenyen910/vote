@@ -5,6 +5,14 @@
   color: var(--ink);
 }
 
+[data-theme="dark"] .idle-timeout-badge {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .idle-timeout-badge.is-warning {
+  color: #fca5a5 !important;
+}
+
 [data-theme="dark"] .team-dash-header,
 [data-theme="dark"] .storm-admin-header {
   border-bottom-color: var(--line);
@@ -15,8 +23,7 @@
 [data-theme="dark"] .team-mini-name,
 [data-theme="dark"] .storm-admin-header h3,
 [data-theme="dark"] .storm-metrics strong,
-[data-theme="dark"] .storm-toggle,
-[data-theme="dark"] .storm-radio-stack strong {
+[data-theme="dark"] .storm-toggle {
   color: var(--ink);
 }
 
@@ -26,7 +33,6 @@
 [data-theme="dark"] .team-tag,
 [data-theme="dark"] .storm-active-box,
 [data-theme="dark"] .storm-field,
-[data-theme="dark"] .storm-radio-stack,
 [data-theme="dark"] .storm-fixed-bar {
   background: var(--bg);
   border-color: var(--line);
@@ -34,8 +40,7 @@
 }
 
 [data-theme="dark"] .team-kpi-label,
-[data-theme="dark"] .storm-hint,
-[data-theme="dark"] .storm-calc-helper summary {
+[data-theme="dark"] .storm-hint {
   color: var(--ink-soft);
 }
 
@@ -59,10 +64,7 @@
 }
 
 [data-theme="dark"] .storm-metrics,
-[data-theme="dark"] .storm-inline-group label,
-[data-theme="dark"] .storm-field > label:first-child,
-[data-theme="dark"] .storm-radio-stack,
-[data-theme="dark"] .storm-calc-helper {
+[data-theme="dark"] .storm-field > label:first-child {
   color: var(--ink-soft);
 }
 
@@ -83,7 +85,6 @@
   color: var(--ink);
 }
 
-[data-theme="dark"] .storm-quick-actions,
 [data-theme="dark"] .storm-sticky-wrap {
   background: var(--surface);
   border-color: var(--line);
@@ -129,7 +130,6 @@
 /* Replace light UI surfaces without changing white foreground text. */
 [data-theme="dark"] .avatar,
 [data-theme="dark"] .storm-timer,
-[data-theme="dark"] .storm-progress,
 [data-theme="dark"] .storm-admin-card .btn-secondary,
 [data-theme="dark"] .wy-delta-pill,
 [data-theme="dark"] [style*="background:#fff;"],
@@ -226,7 +226,7 @@
 [data-theme="dark"] [class*="chip"].active,
 [data-theme="dark"] [class*="pill"].is-active,
 [data-theme="dark"] [class*="pill"].active {
-  background-color: #2563eb !important;
+  background-color: #9aaeff !important;
   border-color: #3b82f6 !important;
   color: #ffffff !important;
 }
@@ -509,4 +509,19 @@
   border-color: var(--line);
   background: #273349;
   color: var(--ink);
+}
+
+[data-theme="dark"] .storm-category-pill.btn-ghost {
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--surface)) !important;
+  color: var(--ink-soft) !important;
+}
+
+[data-theme="dark"] .storm-category-pill.is-active {
+  background-color: #9aaeff !important;
+  border-color: #9aaeff !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .toast-err {
+  color: #000 !important;
 }

@@ -8,9 +8,7 @@ import { mountLeaderboardMain } from './leaderboardMain.js'
 import { mountAccountList } from './accountList.js'
 import { mountDirectedWorkBox } from './directedWorkBox.js'
 import {
-  getSelectedStormAwardIds,
   mountStormCategoryBar,
-  waitForTeamStormConfig,
 } from './stormCategoryBar.js'
 import { toast } from './toast.js'
 
@@ -45,12 +43,7 @@ export function renderMemberArea(container, user) {
 
   const kpiHost = h('div')
   accounts.append(kpiHost)
-  const stormCategoryBar = mountStormCategoryBar(accounts)
-  const getTeamAwardIds = async () => {
-    await waitForTeamStormConfig()
-    return getSelectedStormAwardIds()
-  }
-
+  const stormCategoryBar = mountStormCategoryBar(accounts, user)
   let kpiRequest = null
   let kpiRefreshPending = false
   let alive = true
@@ -420,7 +413,6 @@ export function renderMemberArea(container, user) {
   }
 
   const stopAccountList = mountAccountList(accounts, {
-    getAwardIds: getTeamAwardIds,
     onCommonDone: async () => {
       const state = await directedCtrl?.refresh(true)
       if (state?.hasAvailable && typeof window.__stopCommonAutoRun === 'function') {

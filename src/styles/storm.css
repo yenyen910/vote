@@ -23,12 +23,6 @@
   color: #881337;
 }
 
-.storm-banner--capped {
-  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
-  border-color: #6ee7b7;
-  color: #064e3b;
-}
-
 .storm-banner-title {
   display: flex;
   justify-content: space-between;
@@ -57,34 +51,19 @@
   opacity: 0.95;
 }
 
-/* Thanh tiến độ chạm trần */
-.storm-progress-wrap {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed rgba(0, 0, 0, 0.12);
+.storm-category-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
 }
 
-.storm-progress {
-  width: 100%;
-  height: 10px;
-  background: rgba(255, 255, 255, 0.7);
-  border-radius: 999px;
-  overflow: hidden;
-  margin-bottom: 6px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-
-.storm-progress-bar {
-  height: 100%;
-  background: linear-gradient(90deg, #f43f5e, #e11d48);
-  border-radius: 999px;
-  transition: width 0.35s ease;
-}
-
-.storm-progress-wrap small {
-  display: block;
-  font-size: 0.82rem;
-  font-weight: 600;
+.storm-category-card {
+  padding: 8px 10px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 0.84rem;
 }
 
 /* ===== 2. KHUNG QUẢN TRỊ BÃO VOTE (TRANG ADMIN) ===== */
@@ -125,7 +104,6 @@
 
 .storm-badge--pre_storm { background: #fef3c7; color: #92400e; }
 .storm-badge--active_bonus { background: #ffe4e6; color: #be123c; }
-.storm-badge--active_capped { background: #d1fae5; color: #065f46; }
 .storm-badge--none { background: #f1f5f9; color: #475569; }
 
 /* Hộp thông số đợt Bão đang chạy */
@@ -148,29 +126,6 @@
 
 .storm-metrics strong {
   color: #0f172a;
-}
-
-.storm-quick-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid #e2e8f0;
-}
-
-.storm-inline-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.storm-inline-group label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #334155;
-  min-width: 195px;
 }
 
 /* Form cấu hình Bão mới */
@@ -271,33 +226,7 @@
   margin: 0;
 }
 
-/* Máy tính nháp trần */
-.storm-calc-helper {
-  margin-top: 2px;
-  font-size: 0.82rem;
-  color: #475569;
-}
-
-.storm-calc-helper summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: #2563eb;
-  user-select: none;
-}
-
-.storm-calc-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.storm-calc-row input {
-  flex: 1 1 110px;
-  min-width: 0;
-}
-
-/* Công tắc & Radio đóng băng */
+/* Công tắc trạng thái Bão */
 .storm-toggle {
   display: flex;
   align-items: center;
@@ -308,38 +237,12 @@
   cursor: pointer;
 }
 
-.storm-toggle input[type="checkbox"],
-.storm-radio-stack input[type="radio"] {
+.storm-toggle input[type="checkbox"] {
   accent-color: #2563eb;
   width: 15px;
   height: 15px;
   margin-top: 2px;
   flex-shrink: 0;
-}
-
-.storm-radio-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 10px 12px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  font-size: 0.83rem;
-  color: #475569;
-}
-
-.storm-radio-stack label {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  cursor: pointer;
-  line-height: 1.4;
-}
-
-.storm-radio-stack strong {
-  color: #0f172a;
 }
 
 /* Nút bấm trong khu vực Bão Vote (phòng trường hợp class .btn gốc của web khác tên) */
@@ -498,44 +401,44 @@
 .storm-category-bar { margin: var(--s-2) 0 var(--s-3); }
 .storm-category-bar__inner {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-2) var(--s-3);
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-2);
   padding: .75rem var(--s-3);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.storm-category-bar__main {
+.storm-category-bar__header {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-2) var(--s-3);
-  min-width: 0;
+  justify-content: space-between;
+  gap: var(--s-3);
 }
 .storm-category-bar__title {
   color: var(--ink);
   font-size: .88rem;
   font-weight: 600;
+  font-family: inherit;
 }
 .storm-category-bar__options {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-start;
   align-items: center;
   gap: .4rem;
 }
-.storm-category-bar__option {
+.storm-category-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 32px;
-  padding: .25rem .7rem;
   border-radius: 999px;
-  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+  line-height: 1;
+  white-space: nowrap;
 }
-.storm-category-bar__tag { font-size: .78rem; }
-.storm-category-bar__saving {
-  color: var(--primary);
-  font-size: .78rem;
-  font-weight: 600;
+.storm-category-pill.btn-ghost {
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--surface));
 }
 
 /* Tối ưu màn hình điện thoại */
@@ -543,14 +446,5 @@
   .storm-admin-card {
     padding: 14px;
   }
-  .storm-inline-group label {
-    min-width: 100%;
-  }
-  .storm-inline-group input,
-  .storm-inline-group select,
-  .storm-inline-group .btn {
-    width: 100%;
-  }
-  .storm-category-bar__inner { align-items: flex-start; }
-  .storm-category-bar__main { align-items: flex-start; flex-direction: column; }
+  .storm-category-bar__header { gap: var(--s-2); }
 }

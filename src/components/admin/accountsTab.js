@@ -1173,10 +1173,9 @@ results.forEach((r, i) => {
       await executeDoneBatch({
         items: accounts,
         triggerBtn,
-        runOneFn: (account, awardIds) => completePoolAccount(account.id, {
+        runOneFn: (account) => completePoolAccount(account.id, {
           type: account.type || null,
           totpSecret: normalizeTotpSecret(account.totp_secret || ''),
-          awardIds,
         }),
         onItemDone: (_nextState, account) => {
           completedIds.push(account.id)

@@ -82,7 +82,7 @@ function copyText(text, label = 'Đã sao chép') {
   toast(label, 'ok')
 }
 
-export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
+export function createPersonalSection({ onStateChange, onDone }) {
   let showForm = false
   let frameCollapsed = true
   let userToggledFrame = false
@@ -318,8 +318,7 @@ export function createPersonalSection({ onStateChange, onDone, getAwardIds }) {
     userToggledFrame = false
     onStateChange(null)
     try {
-      const awardIds = await getAwardIds?.()
-      const nextState = await completePersonalAccount(id, awardIds)
+      const nextState = await completePersonalAccount(id)
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
       await onDone?.()
       onStateChange(nextState)

@@ -1,6 +1,3 @@
-import { getStormStatus } from '../services/storm.js'
-import { promptStormCategories } from './stormCategoryModal.js'
-
 export async function executeDoneBatch({
   items,
   triggerBtn,
@@ -18,10 +15,6 @@ export async function executeDoneBatch({
   }
 
   try {
-    const status = await getStormStatus()
-    const awardIds = await promptStormCategories(status, items.length)
-    if (!awardIds) return null
-
     onConfirmed?.()
     let latestState = null
     for (let index = 0; index < items.length; index += 1) {
@@ -30,7 +23,7 @@ export async function executeDoneBatch({
           ? `Đang Done (${index + 1}/${items.length})...`
           : 'Đang lưu...'
       }
-      latestState = await runOneFn(items[index], awardIds)
+      latestState = await runOneFn(items[index])
       onItemDone?.(latestState, items[index], index)
     }
 

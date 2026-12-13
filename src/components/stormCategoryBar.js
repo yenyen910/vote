@@ -1,155 +1,148 @@
 import { h } from '../utils/dom.js'
-import { getTeamStormCategories, setTeamStormCategories } from '../services/storm.js'
+import {
+  STORM_CATEGORY_ORDER,
+  STORM_CATEGORY_LABELS,
+  fetchStormCategorySelection,
+  saveStormCategorySelection,
+} from '../services/storm.js'
 import { onBoardChanged } from '../services/realtime.js'
 import { toast } from './toast.js'
 
-const AWARD_IDS = ['26', '27', '28']
-const AWARD_OPTIONS = [
-  { id: '26', label: 'Artist' },
-  { id: '27', label: 'Fandom' },
-  { id: '28', label: 'Fanmeeting' },
-]
-
-let currentTeamConfig = {
-  team_key: 'DEFAULT',
-  can_edit: false,
-  award_ids: [...AWARD_IDS],
-}
-let teamConfigReady = Promise.resolve()
-
-function normalizeAwardIds(value) {
-  if (!Array.isArray(value)) return [...AWARD_IDS]
-  const valid = [...new Set(value.filter((id) => AWARD_IDS.includes(id)))].sort()
-  return valid.length ? valid : [...AWARD_IDS]
+function normalizeCategories(value) {
+  if (!Array.isArray(value)) return [...STORM_CATEGORY_ORDER]
+  const selected = STORM_CATEGORY_ORDER.filter((key) => value.includes(key))
+  return selected.length ? selected : [...STORM_CATEGORY_ORDER]
 }
 
-export function getSelectedStormAwards() {
-  return normalizeAwardIds(currentTeamConfig.award_ids)
-}
-
-export function waitForTeamStormConfig() {
-  return teamConfigReady
-}
-
-export const getSelectedStormAwardIds = getSelectedStormAwards
-
-export function mountStormCategoryBar(hostEl, { onChange } = {}) {
-  if (!hostEl) return { element: null, getAwardIds: getSelectedStormAwards, destroy: () => {} }
-
-  currentTeamConfig = {
-    team_key: 'DEFAULT',
-    can_edit: false,
-    award_ids: [...AWARD_IDS],
+export function mountStormCategoryBar(hostEl, user = {}) {
+  if (!hostEl) {
+    return { destroy: () => {}, getSelected: () => [...STORM_CATEGORY_ORDER] }
   }
 
+  const userCode = typeof user === 'string' ? user : user?.code
+  const role = typeof user === 'object' ? user?.role : ''
+  const title = role === 'admin' || role === 'leader'
+    ? 'Hạng mục vote của Team:'
+    : 'Hạng mục vote chỉ định của Team:'
+  const root = h('div', { class: 'storm-category-bar' })
+  hostEl.append(root)
+
   let alive = true
+  let selected = [...STORM_CATEGORY_ORDER]
+  let savedCategories = [...selected]
+  let canEdit = false
   let saving = false
-  const barEl = h('div', { class: 'storm-category-bar' })
-  hostEl.append(barEl)
 
   function render() {
-    const selected = getSelectedStormAwards()
-    const allSelected = AWARD_OPTIONS.every((option) => selected.includes(option.id))
-    const canEdit = currentTeamConfig.can_edit
-    const pills = AWARD_OPTIONS.map((option) => {
-      const active = selected.includes(option.id)
+    if (!alive) return
+
+    const allSelected = STORM_CATEGORY_ORDER.every((key) => selected.includes(key))
+    const pills = STORM_CATEGORY_ORDER.map((key) => {
+      const active = selected.includes(key)
+      const stateClass = active ? 'btn-primary is-active' : 'btn-ghost'
+      const className = `btn btn-xs storm-category-pill ${stateClass}`
 
       if (!canEdit) {
-        return h('span', {
-          class: `tag ${active ? 'tag-assigned' : 'tag-none'} storm-category-bar__tag`,
-          style: active ? 'background:var(--primary);color:#fff;' : '',
-        }, option.label)
+        return h('span', { class: className }, STORM_CATEGORY_LABELS[key])
       }
 
       return h('button', {
         type: 'button',
-        class: `btn btn-xs ${active ? 'btn-primary' : 'btn-ghost'} storm-category-bar__option`,
+        class: className,
         disabled: saving,
-        'aria-pressed': active ? 'true' : 'false',
+        'aria-pressed': String(active),
         onclick: () => {
-          if (selected.includes(option.id)) {
-            if (selected.length > 1) updateAwards(selected.filter((id) => id !== option.id))
-          } else {
-            updateAwards([...selected, option.id].sort())
+          if (active && selected.length === 1) {
+            toast('Cần chọn ít nhất 1 hạng mục', 'warn')
+            return
           }
+          selected = active
+            ? selected.filter((item) => item !== key)
+            : normalizeCategories([...selected, key])
+          render()
         },
-      }, option.label)
+      }, STORM_CATEGORY_LABELS[key])
     })
 
-    const allButton = canEdit
-      ? h('button', {
+    let saveButton = null
+    if (canEdit) {
+      pills.push(
+        h('button', {
           type: 'button',
-          class: `btn btn-xs ${allSelected ? 'btn-primary' : 'btn-outline'} storm-category-bar__option`,
+          class: `btn btn-xs storm-category-pill ${allSelected ? 'btn-primary is-active' : 'btn-ghost'}`,
           disabled: saving,
-          'aria-pressed': allSelected ? 'true' : 'false',
-          onclick: () => updateAwards([...AWARD_IDS]),
-        }, 'Tất cả')
-      : null
+          'aria-pressed': String(allSelected),
+          onclick: () => {
+            selected = [...STORM_CATEGORY_ORDER]
+            render()
+          },
+        }, 'Tất cả'),
+      )
 
-    barEl.replaceChildren(
+      const hasChanges = STORM_CATEGORY_ORDER.some((key) =>
+        selected.includes(key) !== savedCategories.includes(key))
+      saveButton = h('button', {
+        type: 'button',
+        class: 'btn btn-primary btn-xs',
+        disabled: saving || !hasChanges,
+        onclick: save,
+      }, saving ? 'Đang lưu...' : 'Lưu')
+    }
+
+    root.replaceChildren(
       h('div', { class: 'storm-category-bar__inner' },
-        h('div', { class: 'storm-category-bar__main' },
-          h('span', { class: 'storm-category-bar__title' },
-            canEdit ? 'Hạng mục vote của Team:' : 'Hạng mục vote chỉ định của Team:'),
-          h('div', { class: 'storm-category-bar__options' }, ...pills, allButton),
+        h('div', { class: 'storm-category-bar__header' },
+          h('span', { class: 'storm-category-bar__title' }, title),
+          saveButton,
         ),
-        saving ? h('span', { class: 'storm-category-bar__saving' }, 'Đang lưu...') : null,
+        h('div', { class: 'storm-category-bar__options' }, ...pills),
       ),
     )
   }
 
-  async function loadConfig() {
+  async function save() {
+    if (saving || !canEdit) return
+    saving = true
+    render()
     try {
-      const result = await getTeamStormCategories()
-      if (!alive || !result) return
-      currentTeamConfig = {
-        team_key: result.team_key || 'DEFAULT',
-        can_edit: Boolean(result.can_edit),
-        award_ids: normalizeAwardIds(result.award_ids),
+      const result = await saveStormCategorySelection(userCode, selected)
+      if (Array.isArray(result?.categories)) {
+        selected = normalizeCategories(result.categories)
       }
-      render()
-      onChange?.(getSelectedStormAwards())
+      savedCategories = [...selected]
+      toast('Đã lưu hạng mục vote', 'ok')
     } catch (error) {
-      if (alive) console.error('Lỗi tải hạng mục Bão của team:', error)
+      toast(`Lỗi lưu hạng mục: ${error.message || error}`, 'err')
+    } finally {
+      saving = false
+      render()
     }
   }
 
-  async function updateAwards(nextIds) {
-    if (!currentTeamConfig.can_edit || saving || !nextIds.length) return
-    const previousIds = [...currentTeamConfig.award_ids]
-    currentTeamConfig.award_ids = normalizeAwardIds(nextIds)
-    saving = true
-    render()
-
+  async function load() {
     try {
-      const result = await setTeamStormCategories(currentTeamConfig.award_ids)
+      const result = await fetchStormCategorySelection(userCode)
       if (!alive) return
-      if (Array.isArray(result?.award_ids)) {
-        currentTeamConfig.award_ids = normalizeAwardIds(result.award_ids)
-      }
-      onChange?.(getSelectedStormAwards())
+      canEdit = Boolean(result?.can_edit)
+      selected = normalizeCategories(result?.categories)
+      savedCategories = [...selected]
+      render()
     } catch (error) {
-      currentTeamConfig.award_ids = previousIds
-      if (alive) toast(`Không thể lưu hạng mục của team: ${error.message || error}`, 'err')
-    } finally {
-      saving = false
-      if (alive) render()
+      if (alive) console.error('Lỗi tải hạng mục bão vote:', error)
     }
   }
 
   render()
-  const unsubscribe = onBoardChanged(() => {
-    if (alive) teamConfigReady = loadConfig()
-  }, ['team_storm_settings'])
-  teamConfigReady = loadConfig()
+  const unsubscribe = onBoardChanged(load, ['storm_category_settings'])
+  load()
 
   return {
-    element: barEl,
-    getAwardIds: getSelectedStormAwards,
+    getSelected: () => [...selected],
+    reload: load,
     destroy: () => {
       alive = false
       unsubscribe()
-      barEl.remove()
+      root.remove()
     },
   }
 }

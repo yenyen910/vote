@@ -9,8 +9,6 @@ import { PER_MEMBER, POLL, EVENTS, USE_REALTIME, SHARED_TABS } from '../config/c
 import { accountCard } from './accountCard.js'
 import { createPersonalSection } from './personalAccounts.js'
 import { toast } from './toast.js'
-import { getStormStatus } from '../services/storm.js'
-import { promptStormCategories } from './stormCategoryModal.js'
 
 const IDLE_TIMEOUT_SEC = 25 * 60 // 25 phút (1500 giây)
 const IDLE_TIMEOUT_MIN = IDLE_TIMEOUT_SEC / 60
@@ -29,7 +27,7 @@ export function mountAccountList(el, opts = {}) {
 
   const count = h('span', { class: 'box-meta' })
   const idleBadge = h('span', {
-    class: 'box-meta',
+    class: 'box-meta idle-timeout-badge',
     style: 'font-weight:700; font-variant-numeric:tabular-nums; margin-left:6px;',
   })
   const startBtn = h('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: handleStart }, '▶ Bắt đầu')
@@ -75,7 +73,6 @@ export function mountAccountList(el, opts = {}) {
       render()
     },
     onDone: opts.onPersonalDone,
-    getAwardIds: opts.getAwardIds,
   })
 
   function arrangeBoxes() {
@@ -87,11 +84,14 @@ export function mountAccountList(el, opts = {}) {
   arrangeBoxes()
 
   function updateIdleBadge(isActive) {
+    idleBadge.classList.toggle(
+      'is-warning',
+      isActive && idleRemainingSec > 0 && idleRemainingSec <= 120,
+    )
     if (!isActive || idleRemainingSec <= 0) {
       idleBadge.textContent = ''
       return
     }
-    idleBadge.style.color = idleRemainingSec <= 120 ? '#dc2626' : '#283365'
     idleBadge.textContent = `⏱ ${fmtIdleTimer(idleRemainingSec)}`
   }
 
@@ -254,11 +254,7 @@ export function mountAccountList(el, opts = {}) {
     busy.add(id)
     render()
     try {
-      const stormStatus = await getStormStatus()
-      const awardIds = await promptStormCategories(stormStatus)
-      if (!awardIds) return
-
-      state = await completeAccount(id, activeType, totpSecret, awardIds)
+      state = await completeAccount(id, activeType, totpSecret)
       setIdleTimer(state?.remaining_seconds ?? IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))

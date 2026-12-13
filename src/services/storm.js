@@ -1,88 +1,81 @@
-// src/services/storm.js
-import { supabase } from '../config/supabase.js';
-import { getCode } from './session.js';
-import { rpcAuthed } from './api.js';
+import { supabase } from '../config/supabase.js'
+import { getCode } from './session.js'
 
-export async function getStormStatus() {
-  const { data, error } = await supabase.rpc('get_storm_status');
-  if (error) throw error;
-  return data;
+export const STORM_CATEGORY_ORDER = ['artist', 'fandom', 'fanmeeting']
+
+export const STORM_CATEGORY_LABELS = {
+  artist: 'Artist',
+  fandom: 'Fandom',
+  fanmeeting: 'Fanmeeting',
 }
 
-export async function getStormSchedule() {
-  const { data, error } = await supabase.rpc('get_storm_schedule');
-  if (error) throw error;
-  return data;
+function resolveCode(code) {
+  return String(code || getCode() || '').trim()
 }
 
-export async function adminCreateStormEvent({
-  adminCode,
-  startAtIso,
-  multiplier,
-  capBonus = null,
-  freezeMode = 'soft',
-}) {
-  const code = (adminCode || getCode() || '').trim();
-  const { data, error } = await supabase.rpc('admin_create_storm_event', {
-    p_code: code,
-    p_start_at: startAtIso,
+export function formatStormLine(catObj) {
+  const base = Math.max(0, Number(catObj?.base ?? 0) || 0)
+  const bonus = Math.max(0, Number(catObj?.bonus ?? 0) || 0)
+  const total = Math.max(0, Number(catObj?.total ?? base + bonus) || 0)
+  return `${base.toLocaleString('vi-VN')} lượt (+${bonus.toLocaleString('vi-VN')} bonus) = ${total.toLocaleString('vi-VN')} vote`
+}
+
+export async function fetchStormStatusV2() {
+  const { data, error } = await supabase.rpc('get_storm_status_v2')
+  if (error) throw error
+  return data
+}
+
+export async function fetchStormCategorySelection(code) {
+  const { data, error } = await supabase.rpc('get_storm_category_selection', {
+    p_code: resolveCode(code),
+  })
+  if (error) throw error
+  return data
+}
+
+export async function saveStormCategorySelection(code, categories) {
+  const { data, error } = await supabase.rpc('set_storm_category_selection', {
+    p_code: resolveCode(code),
+    p_categories: categories,
+  })
+  if (error) throw error
+  return data
+}
+
+export async function createStormWindow({ code, startAt, durationHours, multiplier }) {
+  const { data, error } = await supabase.rpc('admin_create_storm_window', {
+    p_code: resolveCode(code),
+    p_start_at: new Date(startAt).toISOString(),
+    p_duration_hours: Number(durationHours),
     p_multiplier: Number(multiplier),
-    p_cap_bonus: capBonus !== null && capBonus !== '' ? Number(capBonus) : null,
-    p_freeze_mode: freezeMode,
-  });
-  if (error) throw error;
-  return data;
+  })
+  if (error) throw error
+  return data
 }
 
-export async function adminUpdateStormEvent({
-  adminCode,
-  stormId,
-  capBonus = undefined,
-  freezeMode = undefined,
-  isActive = undefined,
-}) {
-  const code = (adminCode || getCode() || '').trim();
-  const { data, error } = await supabase.rpc('admin_update_storm_event', {
-    p_code: code,
+export async function setStormWindowActive({ code, stormId, isActive }) {
+  const { error } = await supabase.rpc('admin_update_storm_event', {
+    p_code: resolveCode(code),
     p_storm_id: stormId,
-    p_cap_bonus: capBonus === undefined ? null : capBonus,
-    p_freeze_mode: freezeMode === undefined ? null : freezeMode,
-    p_is_active: isActive === undefined ? null : isActive,
-  });
-  if (error) throw error;
-  return data;
+    p_is_active: Boolean(isActive),
+  })
+  if (error) throw error
 }
 
-export async function adminDeleteStormEvent({ adminCode, stormId }) {
-  const code = (adminCode || getCode() || '').trim();
+export async function deleteStormWindow({ code, stormId }) {
   const { error } = await supabase.rpc('admin_delete_storm_event', {
-    p_code: code,
+    p_code: resolveCode(code),
     p_storm_id: stormId,
-  });
-  if (error) throw error;
+  })
+  if (error) throw error
 }
 
-export async function setStormCategoryCaps(stormId, { cap26, cap27, cap28 }) {
-  const toNullableInt = (value) => {
-    if (value === '' || value === null || value === undefined) return null;
-    const number = Number(value);
-    return Number.isFinite(number) && number >= 0 ? Math.floor(number) : null;
-  };
-
-  return rpcAuthed('admin_set_storm_category_caps', {
-    p_storm_id: stormId,
-    p_cap_26: toNullableInt(cap26),
-    p_cap_27: toNullableInt(cap27),
-    p_cap_28: toNullableInt(cap28),
-  });
-}
-
-export async function getTeamStormCategories() {
-  return rpcAuthed('get_team_storm_categories', {});
-}
-
-export async function setTeamStormCategories(awardIds) {
-  return rpcAuthed('leader_set_team_storm_categories', {
-    p_award_ids: awardIds,
-  });
+export async function fetchStormHistory({ code, limit = 30 }) {
+  const { data, error } = await supabase.rpc('admin_storm_history', {
+    p_code: resolveCode(code),
+    p_limit: Number(limit) || 30,
+  })
+  if (error) throw error
+  return Array.isArray(data) ? data : []
 }
