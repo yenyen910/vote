@@ -1,4 +1,5 @@
 import { h } from '../../utils/dom.js'
+import { clearRpcReadCache } from '../../services/api.js'
 import {
   listTeams,
   createTeam,
@@ -32,7 +33,6 @@ export function renderTeamsTab(root) {
   let totalDirectoryCount = 0
   let cachedTeams = []
   let cachedUsers = []
-  let cachedTeamUsers = null
   let cachedAdmins = []
   let cachedStats = null
   let cachedVoteReport = null
@@ -41,6 +41,11 @@ export function renderTeamsTab(root) {
   let cachedAdminHistory = []
   let voteReportState = 'loading'
   let loadVersion = 0
+  let activeLoadPromise = null
+  let pendingLoad = false
+  let pendingIncludeDirectory = false
+  let dirInFlight = null
+  let pendingDir = false
   let rtTimer = null
   let searchTimer = null
 
@@ -290,6 +295,7 @@ export function renderTeamsTab(root) {
           try {
             await createTeam(nameInput.value.trim())
             nameInput.value = ''
+            clearRpcReadCache()
             say('Đã tạo team mới.')
             await load({ includeDirectory: false })
           } catch (err) {
@@ -316,6 +322,7 @@ export function renderTeamsTab(root) {
           const text = await file.text()
           const parsedRows = parseMembersCsv(text, 'team')
           const res = await importTeamMembersCsv(parsedRows)
+          clearRpcReadCache()
           const errNote = res.errors?.length
             ? ` | Lỗi ${res.errors.length} dòng: ${res.errors[0]}`
             : ''
@@ -351,7 +358,10 @@ export function renderTeamsTab(root) {
         class: 'btn btn-ghost',
         style: 'white-space:nowrap;',
         title: 'Tải lại số liệu vote mới nhất',
-        onclick: () => load({ includeDirectory: true }),
+        onclick: () => {
+          clearRpcReadCache()
+          load({ includeDirectory: true })
+        },
       },
       'Làm mới'
     )
@@ -378,7 +388,7 @@ export function renderTeamsTab(root) {
 
     const teamCards = showTeams
       ? cachedTeams.map((t) => {
-          const teamUsers = (cachedTeamUsers || cachedUsers).filter(
+          const teamUsers = cachedUsers.filter(
             (u) => u.team_id === t.id && TEAM_ROLES.has(u.role)
           )
           const leaders = teamUsers.filter((u) => u.role === 'leader')
@@ -432,6 +442,7 @@ export function renderTeamsTab(root) {
                 delBtn.disabled = true
                 try {
                   await deleteTeam(t.id)
+                  clearRpcReadCache()
                   if (selectedTeamFilter === t.id) selectedTeamFilter = 'ALL'
                   memberPage = 1
                   say(`Đã xóa ${t.name}.`)
@@ -464,8 +475,8 @@ export function renderTeamsTab(root) {
               onclick: () => {
                 selectedTeamFilter = isSelected ? 'ALL' : t.id
                 memberPage = 1
-                loadDirectoryOnly()
                 renderDashboard()
+                loadDirectoryOnly()
               },
             },
             h(
@@ -829,6 +840,7 @@ export function renderTeamsTab(root) {
             saveBtn.disabled = true
             try {
               await setMembership(u.id, teamSelect.value || null, roleSelect.value)
+              clearRpcReadCache()
               const roleLabel =
                 roleSelect.value === 'leader'
                   ? 'Leader'
@@ -944,110 +956,53 @@ export function renderTeamsTab(root) {
     )
   }
 
+  async function loadDirectoryOnce() {
+    const offset = (memberPage - 1) * MEMBERS_PAGE_SIZE
+    const dirRes = await directory({
+      limit: MEMBERS_PAGE_SIZE,
+      offset,
+      q: searchQuery.trim() || '',
+      teamFilter: selectedTeamFilter,
+    })
+    if (!alive) return
+
+    const rawDir = Array.isArray(dirRes) ? dirRes : (dirRes?.items || dirRes?.rows || [])
+    const srvDirTotal = Array.isArray(dirRes)
+      ? Number(rawDir[0]?.total_count)
+      : Number(dirRes?.total_count ?? dirRes?.total)
+
+    cachedUsers = rawDir
+    totalDirectoryCount = Number.isFinite(srvDirTotal) && srvDirTotal >= 0
+      ? srvDirTotal
+      : rawDir.length
+    renderAssignmentTable()
+  }
+
   // Chỉ tải riêng 100 nhân sự của trang hiện tại khi chuyển trang / lọc team / tìm kiếm
   async function loadDirectoryOnly() {
-    try {
-      const offset = (memberPage - 1) * MEMBERS_PAGE_SIZE
-      const dirRes = await directory({
-        limit: MEMBERS_PAGE_SIZE,
-        offset,
-        q: searchQuery.trim() || '',
-        teamFilter: selectedTeamFilter,
-      }).catch(() => directory())
-      if (!alive) return
-
-      const rawDir = Array.isArray(dirRes) ? dirRes : (dirRes?.items || dirRes?.rows || [])
-      const srvDirTotal = Array.isArray(dirRes)
-        ? Number(rawDir[0]?.total_count)
-        : Number(dirRes?.total_count ?? dirRes?.total)
-
-      cachedUsers = rawDir
-      totalDirectoryCount = Number.isFinite(srvDirTotal) && srvDirTotal >= 0
-        ? srvDirTotal
-        : rawDir.length
-      renderAssignmentTable()
-    } catch (err) {
-      say(err.message, true)
-    }
-  }
-
-  function parseDirectoryPage(response) {
-    const items = Array.isArray(response)
-      ? response
-      : (response?.items || response?.rows || [])
-    const rawTotal = Array.isArray(response)
-      ? items[0]?.total_count
-      : (response?.total_count ?? response?.total)
-    const parsedTotal = Number(rawTotal)
-
-    return {
-      items,
-      total: rawTotal == null || !Number.isFinite(parsedTotal) ? null : Math.max(0, parsedTotal),
-    }
-  }
-
-  async function loadAllTeamUsers(version) {
-    const firstResponse = await directory({
-      limit: MEMBERS_PAGE_SIZE,
-      offset: 0,
-      teamFilter: 'ALL',
-    })
-    if (!alive || version !== loadVersion) return null
-
-    const firstPage = parseDirectoryPage(firstResponse)
-    const users = [...firstPage.items]
-    const seenIds = new Set(
-      firstPage.items.filter((user) => user.id != null).map((user) => String(user.id))
-    )
-    let offset = MEMBERS_PAGE_SIZE
-
-    while (
-      firstPage.total == null
-        ? users.length >= offset
-        : offset < firstPage.total
-    ) {
-      if (!alive || version !== loadVersion) return null
-
-      const offsets = []
-      for (let i = 0; i < 8; i++) {
-        const nextOffset = offset + i * MEMBERS_PAGE_SIZE
-        if (firstPage.total != null && nextOffset >= firstPage.total) break
-        offsets.push(nextOffset)
-      }
-      if (!offsets.length) break
-
-      const pages = await Promise.all(
-        offsets.map((pageOffset) =>
-          directory({
-            limit: MEMBERS_PAGE_SIZE,
-            offset: pageOffset,
-            teamFilter: 'ALL',
-          })
-        )
-      )
-      if (!alive || version !== loadVersion) return null
-
-      const parsedPages = pages.map(parseDirectoryPage)
-      for (const page of parsedPages) {
-        for (const user of page.items) {
-          if (user.id == null || !seenIds.has(String(user.id))) {
-            users.push(user)
-            if (user.id != null) seenIds.add(String(user.id))
-          }
-        }
-      }
-
-      offset += offsets.length * MEMBERS_PAGE_SIZE
-      if (firstPage.total == null && parsedPages.some((page) => page.items.length < MEMBERS_PAGE_SIZE)) {
-        break
-      }
+    if (!alive) return
+    if (dirInFlight) {
+      pendingDir = true
+      return dirInFlight
     }
 
-    return users
+    dirInFlight = (async () => {
+      try {
+        do {
+          pendingDir = false
+          await loadDirectoryOnce()
+        } while (alive && pendingDir)
+      } catch (err) {
+        say(err.message, true)
+      } finally {
+        dirInFlight = null
+      }
+    })()
+
+    return dirInFlight
   }
 
-  async function load({ includeDirectory = true } = {}) {
-    const version = ++loadVersion
+  async function loadOnce(includeDirectory, version) {
     cachedVoteReport = null
     voteReportState = 'loading'
     try {
@@ -1059,13 +1014,13 @@ export function renderTeamsTab(root) {
               offset,
               q: searchQuery.trim() || '',
               teamFilter: selectedTeamFilter,
-            }).catch(() => directory())
+            })
           : Promise.resolve(null),
         listTeams(),
         dashboardStats(null),
         listAdmins().catch(() => []),
       ])
-      if (!alive || version !== loadVersion) return
+      if (!alive || version !== loadVersion || pendingLoad) return
 
       if (dirRes !== null) {
         const rawDir = Array.isArray(dirRes) ? dirRes : (dirRes?.items || dirRes?.rows || [])
@@ -1085,41 +1040,60 @@ export function renderTeamsTab(root) {
       renderAdminsSection()
       renderAssignmentTable()
       say(`Đã tải ${teams.length} team và ${cachedUsers.length} nhân sự (trang ${memberPage}).`)
-      if (includeDirectory) {
-        loadAllTeamUsers(version)
-          .then((users) => {
-            if (!users || !alive || version !== loadVersion) return
-            cachedTeamUsers = users
-            renderDashboard()
-          })
-          .catch((err) => {
-            if (alive && version === loadVersion) {
-              say(`Không tải được đầy đủ nhân sự cho thống kê team: ${err.message}`, true)
-            }
-          })
-      }
+
       try {
-        const [report, tHistory, aStats, aHistory] = await Promise.all([
-          voteReport(),
-          teamDailyHistory().catch(() => []),
-          adminVoteStats().catch(() => []),
-          adminDailyHistory().catch(() => []),
-        ])
-        if (!alive || version !== loadVersion) return
+        const report = await voteReport()
+        if (!alive || version !== loadVersion || pendingLoad) return
         cachedVoteReport = report
-        cachedTeamHistory = Array.isArray(tHistory) ? tHistory : []
-        cachedAdminStats = Array.isArray(aStats) ? aStats : []
-        cachedAdminHistory = Array.isArray(aHistory) ? aHistory : []
         voteReportState = 'ready'
       } catch {
-        if (!alive || version !== loadVersion) return
+        if (!alive || version !== loadVersion || pendingLoad) return
         voteReportState = 'error'
       }
+
+      if (viewSite === 'ALL' || viewSite === 'ADMINS') {
+        try {
+          const [tHistory, aStats, aHistory] = await Promise.all([
+            teamDailyHistory().catch(() => []),
+            adminVoteStats().catch(() => []),
+            adminDailyHistory().catch(() => []),
+          ])
+          if (!alive || version !== loadVersion || pendingLoad) return
+          cachedTeamHistory = Array.isArray(tHistory) ? tHistory : []
+          cachedAdminStats = Array.isArray(aStats) ? aStats : []
+          cachedAdminHistory = Array.isArray(aHistory) ? aHistory : []
+        } catch {
+          // Bỏ qua nếu chưa có dữ liệu lịch sử
+        }
+      }
+
       renderDashboard()
       renderAdminsSection()
     } catch (err) {
       say(err.message, true)
     }
+  }
+
+  function load({ includeDirectory = true } = {}) {
+    if (activeLoadPromise) {
+      pendingLoad = true
+      pendingIncludeDirectory = pendingIncludeDirectory || includeDirectory
+      return activeLoadPromise
+    }
+
+    activeLoadPromise = (async () => {
+      let nextIncludeDirectory = includeDirectory
+      do {
+        pendingLoad = false
+        pendingIncludeDirectory = false
+        await loadOnce(nextIncludeDirectory, ++loadVersion)
+        nextIncludeDirectory = pendingIncludeDirectory
+      } while (alive && pendingLoad)
+    })().finally(() => {
+      activeLoadPromise = null
+    })
+
+    return activeLoadPromise
   }
 
   // Chỉ tự đồng bộ khi có cập nhật thực sự về nhân sự / team / KPI (không chạy theo mỗi lượt vote)
@@ -1128,7 +1102,7 @@ export function renderTeamsTab(root) {
       clearTimeout(rtTimer)
       rtTimer = setTimeout(() => {
         if (alive && !document.hidden) load({ includeDirectory: true })
-      }, 1500)
+      }, 4000)
     },
     ['users', 'teams', 'subgroups', 'subgroup_daily_kpis']
   )

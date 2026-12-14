@@ -1,7 +1,7 @@
 import { h } from '../../utils/dom.js'
 import { countdownClock, hoursText } from '../../utils/time.js'
 import { copyText } from '../../utils/clipboard.js'
-import { rpcAuthed } from '../../services/api.js'
+import { rpcAuthed, clearRpcReadCache } from '../../services/api.js'
 import {
   adminUpdateAccountWithStatus,
   adminWithdrawAccounts,
@@ -317,7 +317,7 @@ export function renderAccountsTab(el, user) {
   let rows = []
   let page = 1
   let dbTotalCount = 0
-  let defaultHours = DEFAULT_COOLDOWN_HOURS
+  const defaultHours = DEFAULT_COOLDOWN_HOURS
   let rtTimer = null
   let searchTimer = null
 
@@ -333,7 +333,6 @@ export function renderAccountsTab(el, user) {
   let pendingReload = false
   const f = { q: '', type: '', state: '', storm: '', sort: 'default', date: vnDateStr(0) }
 
-  // Thanh ngày + Xuất CSV
   const dateBar = h('div', {
     class: 'toolbar',
     style: 'margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;',
@@ -496,7 +495,6 @@ export function renderAccountsTab(el, user) {
     )
   }
 
-  // Bộ lọc
   const search = h('input', {
     type: 'search',
     class: 'input',
@@ -585,7 +583,6 @@ export function renderAccountsTab(el, user) {
     onchange: onCsvFilePicked,
   })
 
-  // Thanh thao tác hàng loạt
   const bulkMoveBtn = h(
     'button',
     {
@@ -750,6 +747,12 @@ export function renderAccountsTab(el, user) {
 
   renderDateBar()
 
+  async function refreshAfterMutation(table = 'accounts') {
+    clearRpcReadCache('admin_list_accounts')
+    await broadcastBoardChanged(table)
+    await loadAll()
+  }
+
   async function onCsvFilePicked() {
     const fl = fileInputHidden.files?.[0]
     fileInputHidden.value = ''
@@ -779,8 +782,7 @@ export function renderAccountsTab(el, user) {
         }
       }
 
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
       const notices = []
       if (allErrors.length) notices.push(`bỏ qua ${allErrors.length} dòng lỗi`)
       if (warnings.length) notices.push(`bỏ qua ${warnings.length} key TOTP quá ngắn`)
@@ -884,9 +886,8 @@ export function renderAccountsTab(el, user) {
               })
               toast(totpUpdate.tooShort ? 'Đã thêm tài khoản; key TOTP quá ngắn nên được bỏ qua.' : 'Đã thêm tài khoản.', totpUpdate.tooShort ? 'err' : 'ok')
             }
-            await broadcastBoardChanged('accounts')
             d.close()
-            await loadAll()
+            await refreshAfterMutation('accounts')
           } catch (err) {
             toast(err.message, 'err')
             saveBtn.disabled = false
@@ -1050,10 +1051,9 @@ export function renderAccountsTab(el, user) {
             })
             const failed = results.filter((result) => result.status === 'rejected')
             d.close()
-            await broadcastBoardChanged('accounts')
             bulkEditBusy = false
             if (alive) renderTable()
-            await loadAll()
+            await refreshAfterMutation('accounts')
 
             const firstError = failed[0]?.reason?.message
             toast(
@@ -1159,8 +1159,7 @@ export function renderAccountsTab(el, user) {
       rows = rows.filter((item) => item.id !== a.id)
       renderTable()
       toast(`Đã chuyển "${a.identifier}" qua Kho Acc Chỉ Định (giữ nguyên cooldown & tiến độ).`, 'ok')
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
     } catch (err) {
       toast(err.message, 'err')
     } finally {
@@ -1185,8 +1184,7 @@ export function renderAccountsTab(el, user) {
       rows = rows.filter((item) => !idSet.has(item.id))
       renderTable()
       toast(`Đã chuyển ${ids.length} tài khoản qua Kho Acc Chỉ Định.`, 'ok')
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
     } catch (err) {
       toast(err.message, 'err')
     } finally {
@@ -1214,8 +1212,7 @@ export function renderAccountsTab(el, user) {
       selectedIds.clear()
       selectedAccounts.clear()
       toast(`Đã chuyển ${count} tài khoản sang Đã rút`, 'ok')
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
     } catch (err) {
       toast(`Lỗi rút tài khoản: ${err.message || err}`, 'err')
     } finally {
@@ -1239,8 +1236,7 @@ export function renderAccountsTab(el, user) {
       selectedAccounts.delete(a.id)
       rows = rows.filter((item) => item.id !== a.id)
       toast(`Đã xóa hẳn "${a.identifier}".`, 'ok')
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
     } catch (err) {
       toast(err.message, 'err')
     } finally {
@@ -1278,8 +1274,7 @@ export function renderAccountsTab(el, user) {
           failCount++
         }
       })
-      await broadcastBoardChanged('accounts')
-      await loadAll()
+      await refreshAfterMutation('accounts')
       toast(
         failCount ? `Đã xóa hẳn ${okCount}/${ids.length} acc (${failCount} lỗi).` : `Đã xóa hẳn ${okCount} acc.`,
         failCount ? 'err' : 'ok'
@@ -1338,6 +1333,7 @@ export function renderAccountsTab(el, user) {
         } catch (err) {
           toast(`Không thể đồng bộ danh sách sau khi Done: ${err?.message || err}`, 'err')
         }
+        clearRpcReadCache('admin_list_accounts')
         await loadAll()
         if (alive) renderTable()
         toast(`Đã hoàn thành ${completedIds.length}/${accounts.length} tài khoản.`, 'ok')
@@ -1698,36 +1694,38 @@ export function renderAccountsTab(el, user) {
     }
     isLoading = true
     const seq = ++requestSeq
-    const offset = (page - 1) * ACCOUNTS_PER_PAGE
     try {
-      const res = await rpcAuthed('admin_list_accounts', {
-        p_code: user?.code || null,
-        p_date: f.date,
-        p_limit: ACCOUNTS_PER_PAGE,
-        p_offset: offset,
-        p_q: f.q || null,
-        p_type: f.type || null,
-        p_state: f.state || null,
-        p_isassigned: false,
-      })
-      if (!alive || seq !== requestSeq) return
-      const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
-      const rawTotal = Array.isArray(res)
-        ? list[0]?.total_count
-        : (res?.total_count ?? res?.total)
-      const parsedTotal = Number(rawTotal)
-      dbTotalCount =
-        rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
-          ? parsedTotal
-          : list.length
-      const maxPage = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
-      if (page > maxPage) {
-        page = maxPage
-        pendingReload = true
-        return
+      while (alive) {
+        const offset = (page - 1) * ACCOUNTS_PER_PAGE
+        const res = await rpcAuthed('admin_list_accounts', {
+          p_code: user?.code || null,
+          p_date: f.date,
+          p_limit: ACCOUNTS_PER_PAGE,
+          p_offset: offset,
+          p_q: f.q || null,
+          p_type: f.type || null,
+          p_state: f.state || null,
+          p_isassigned: false,
+        })
+        if (!alive || seq !== requestSeq) return
+        const list = Array.isArray(res) ? res : (res?.items || res?.rows || [])
+        const rawTotal = Array.isArray(res)
+          ? list[0]?.total_count
+          : (res?.total_count ?? res?.total)
+        const parsedTotal = Number(rawTotal)
+        dbTotalCount =
+          rawTotal != null && Number.isFinite(parsedTotal) && parsedTotal >= 0
+            ? parsedTotal
+            : list.length
+        const maxPage = Math.max(1, Math.ceil(dbTotalCount / ACCOUNTS_PER_PAGE))
+        if (page > maxPage) {
+          page = maxPage
+          continue
+        }
+        rows = list
+        renderTable()
+        break
       }
-      rows = list
-      renderTable()
     } catch (err) {
       if (alive && seq === requestSeq) toast(err.message, 'err')
     } finally {

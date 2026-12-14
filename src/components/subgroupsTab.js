@@ -10,6 +10,8 @@ const MEMBERS_PER_PAGE = 50
 export function renderSubgroupsTab(container, user) {
   let alive = true
   let loadVersion = 0
+  let activeLoadPromise = null
+  let pendingLoad = false
   let rtTimer = null
   let searchTimer = null
   const isAdmin = user.role === 'admin'
@@ -1112,16 +1114,15 @@ export function renderSubgroupsTab(container, user) {
     }
   }
 
-  async function load() {
-    const version = ++loadVersion
+  async function loadOnce(version) {
     try {
       const [teamList, userRes, kpiRows, memberRows] = await Promise.all([
         rpcAuthed('admin_list_teams_with_subgroups'),
-        rpcAuthed('admin_list_users'),
+        rpcAuthed('admin_list_users', { p_limit: 200, p_offset: 0 }),
         rpcAuthed('get_subgroup_progress_report', { p_kpi_date: selectedDate }),
         rpc('get_member_daily_progress', { p_kpi_date: selectedDate, p_code: null }),
       ])
-      if (!alive || version !== loadVersion) return
+      if (!alive || version !== loadVersion || pendingLoad) return
       teams = teamList || []
       const normalized = normalizeUsersPayload(userRes)
       members = normalized.list
@@ -1170,10 +1171,28 @@ export function renderSubgroupsTab(container, user) {
       statusLine.textContent = `Đã tải ${report.length} nhóm nhỏ.`
       statusLine.className = 'notice'
     } catch (err) {
-      if (!alive || version !== loadVersion) return
+      if (!alive || version !== loadVersion || pendingLoad) return
       statusLine.textContent = err.message
       statusLine.className = 'notice notice-err'
     }
+  }
+
+  function load() {
+    if (activeLoadPromise) {
+      pendingLoad = true
+      return activeLoadPromise
+    }
+
+    activeLoadPromise = (async () => {
+      do {
+        pendingLoad = false
+        await loadOnce(++loadVersion)
+      } while (alive && pendingLoad)
+    })().finally(() => {
+      activeLoadPromise = null
+    })
+
+    return activeLoadPromise
   }
 
   const unsubRealtime = onBoardChanged(
@@ -1181,7 +1200,7 @@ export function renderSubgroupsTab(container, user) {
       clearTimeout(rtTimer)
       rtTimer = setTimeout(() => {
         if (alive && !document.hidden) load()
-      }, 1500)
+      }, 4000)
     },
     ['users', 'teams', 'subgroups', 'subgroup_daily_kpis', 'member_daily_kpis']
   )

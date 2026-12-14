@@ -87,7 +87,10 @@ export function renderReviewTab(container, user) {
   let sortedCache = []
   let sortDirty = true
   let seq = 0
+  let reviewInFlight = null
+  let pendingReviewLoad = false
   let rtTimer = null
+  let pollTimer = null
   let activeModalClose = null
 
   const todayStr = getVnDateString(0)
@@ -838,36 +841,63 @@ export function renderReviewTab(container, user) {
     renderPager(sortedRows.length, totalPages)
   }
 
-  async function load() {
-    const my = ++seq
+  function schedulePoll() {
+    clearInterval(pollTimer)
+    pollTimer = setInterval(() => {
+      if (alive && !document.hidden) load()
+    }, 120_000)
+  }
+
+  async function loadOnce(my) {
+    const reqStatus = filterStatus
+    const reqDate = selectedDate
     try {
       const data = await rpcAuthed('get_subgroup_review_queue', {
-        p_status: filterStatus,
-        p_kpi_date: selectedDate,
+        p_status: reqStatus,
+        p_kpi_date: reqDate,
         p_sample_pct: 10,
       })
-      if (!alive || my !== seq) return
+      if (!alive || my !== seq || pendingReviewLoad) return
+      if (reqStatus !== filterStatus || reqDate !== selectedDate) return
       rawRows = Array.isArray(data) ? data : []
       sortDirty = true
       renderTable()
     } catch (err) {
-      if (!alive || my !== seq) return
+      if (!alive || my !== seq || pendingReviewLoad) return
       statusLine.textContent = err.message
       statusLine.className = 'notice notice-err'
     }
+  }
+
+  function load() {
+    if (!alive) return Promise.resolve()
+    schedulePoll()
+
+    if (reviewInFlight) {
+      pendingReviewLoad = true
+      return reviewInFlight
+    }
+
+    reviewInFlight = (async () => {
+      do {
+        pendingReviewLoad = false
+        await loadOnce(++seq)
+      } while (alive && pendingReviewLoad)
+    })().finally(() => {
+      reviewInFlight = null
+    })
+
+    return reviewInFlight
   }
 
   const unsubRealtime = onBoardChanged(() => {
     clearTimeout(rtTimer)
     rtTimer = setTimeout(() => {
       if (alive && !document.hidden) load()
-    }, 1000 + Math.random() * 4000)
+    }, 4000 + Math.random() * 5000)
   }, ['assignments'])
 
   load()
-  const timer = setInterval(() => {
-    if (alive && !document.hidden) load()
-  }, 60_000)
 
   const cooldownWatchTimer = setInterval(() => {
     if (!alive || document.hidden || !rawRows.length) return
@@ -881,7 +911,7 @@ export function renderReviewTab(container, user) {
   return () => {
     alive = false
     if (activeModalClose) activeModalClose(null)
-    clearInterval(timer)
+    clearInterval(pollTimer)
     clearInterval(cooldownWatchTimer)
     clearTimeout(rtTimer)
     unsubRealtime()

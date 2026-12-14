@@ -1,11 +1,7 @@
-import { createClient } from '@supabase/supabase-js'
+import { supabase } from '../config/supabase.js'
+import { rpc } from '../services/api.js'
 import { h } from '../utils/dom.js'
 import '../styles/weyoungBoard.css'
-
-const sb = createClient(
-  import.meta.env.VITE_SUPABASE_URL,
-  import.meta.env.VITE_SUPABASE_ANON_KEY
-)
 
 const ORDER = [
   'weyoung artist',
@@ -24,6 +20,76 @@ const PERIODS = [
 ]
 
 const ANCHOR_NAME = 'Mason Nguyễn'
+const LATEST_CACHE_TTL_MS = 15_000
+const BASE_CACHE_TTL_MS = 15_000
+
+let latestCache = null
+let latestCachedAt = 0
+let latestInFlight = null
+
+const baseCache = new Map()
+const baseInFlight = new Map()
+
+function clearLeaderboardCache() {
+  latestCache = null
+  latestCachedAt = 0
+  baseCache.clear()
+}
+
+async function fetchWyLatest(force = false) {
+  const now = Date.now()
+  if (!force && latestCache !== null && now - latestCachedAt < LATEST_CACHE_TTL_MS) {
+    return latestCache
+  }
+  if (latestInFlight) return latestInFlight
+
+  latestInFlight = (async () => {
+    try {
+      const { data, error } = await supabase.from('wy_latest').select('*')
+      if (error) throw error
+      latestCache = data || []
+      latestCachedAt = Date.now()
+      return latestCache
+    } finally {
+      latestInFlight = null
+    }
+  })()
+
+  return latestInFlight
+}
+
+async function fetchWyVotesAt(awardId, minutes, force = false) {
+  const key = `${awardId}:${minutes}`
+  const now = Date.now()
+  if (!force) {
+    const hit = baseCache.get(key)
+    if (hit && hit.expiresAt > now) return hit.map
+  }
+  if (baseInFlight.has(key)) return baseInFlight.get(key)
+
+  const promise = (async () => {
+    try {
+      const data = await rpc('wy_votes_at', {
+        p_award: awardId,
+        p_minutes: minutes,
+      })
+      const map = {}
+      for (const d of data || []) {
+        map[d.candidate_id] = Number(d.votes) || 0
+      }
+      baseCache.set(key, {
+        map,
+        expiresAt: Date.now() + BASE_CACHE_TTL_MS,
+      })
+      return map
+    } finally {
+      baseInFlight.delete(key)
+    }
+  })()
+
+  baseInFlight.set(key, promise)
+  return promise
+}
 
 const norm = (s) =>
   String(s || '')
@@ -47,12 +113,14 @@ function fmtClock(iso) {
 }
 
 export function mountLeaderboardMain(el) {
+  let alive = true
   let rows = []
   let awards = []
   let base = {}
   let loading = false
   let error = ''
   let debounceTimer = null
+  let loadSeq = 0
 
   let cur = localStorage.wyTab || ''
   let period = Number(localStorage.wyP || 1)
@@ -128,8 +196,8 @@ export function mountLeaderboardMain(el) {
               cur = a
               localStorage.wyTab = a
               renderControls()
-              await loadBase()
-              renderTable()
+              await loadBase(false)
+              if (alive) renderTable()
             },
           },
           a
@@ -151,8 +219,8 @@ export function mountLeaderboardMain(el) {
               localStorage.wyP = String(p.minutes)
               resetCountdown()
               renderControls()
-              await loadBase()
-              renderTable()
+              await loadBase(false)
+              if (alive) renderTable()
             },
           },
           p.label
@@ -164,17 +232,13 @@ export function mountLeaderboardMain(el) {
     refreshBtn.textContent = loading ? 'Đang tải…' : '↻ Làm mới'
   }
 
-  async function loadBase() {
-    base = {}
+  async function loadBase(force = false) {
     const id = rows.find((r) => r.award_name === cur)?.award_id
-    if (!id) return
-    const { data } = await sb.rpc('wy_votes_at', {
-      p_award: id,
-      p_minutes: period,
-    })
-    for (const d of data || []) {
-      base[d.candidate_id] = Number(d.votes) || 0
+    if (!id) {
+      base = {}
+      return
     }
+    base = await fetchWyVotesAt(id, period, force)
   }
 
   function renderTable() {
@@ -285,14 +349,16 @@ export function mountLeaderboardMain(el) {
     )
   }
 
-  async function load() {
-    if (loading) return
+  async function load(force = false) {
+    if (!alive) return
+    if (loading && !force) return
+    const mySeq = ++loadSeq
     loading = true
     renderControls()
     try {
-      const { data, error: err } = await sb.from('wy_latest').select('*')
-      if (err) throw err
-      rows = data || []
+      const data = await fetchWyLatest(force)
+      if (!alive || mySeq !== loadSeq) return
+      rows = data
       awards = [...new Set(rows.map((r) => r.award_name))].sort((a, b) => {
         const x = ORDER.indexOf(norm(a))
         const y = ORDER.indexOf(norm(b))
@@ -300,19 +366,23 @@ export function mountLeaderboardMain(el) {
       })
       if (!awards.includes(cur)) cur = awards[0] || ''
       error = ''
-      await loadBase()
+      await loadBase(force)
     } catch (e) {
+      if (!alive || mySeq !== loadSeq) return
       error = e.message || 'Không tải được dữ liệu WeYoung'
     } finally {
-      loading = false
-      renderControls()
-      renderTable()
+      if (alive && mySeq === loadSeq) {
+        loading = false
+        renderControls()
+        renderTable()
+      }
     }
   }
 
   async function manualRefresh() {
     if (loading) return
     resetCountdown()
+    clearLeaderboardCache()
     loading = true
     renderControls()
     try {
@@ -321,35 +391,46 @@ export function mountLeaderboardMain(el) {
       // Vẫn đọc dữ liệu hiện có từ Supabase nếu endpoint chưa khả dụng
     } finally {
       loading = false
-      await load()
+      await load(true)
     }
   }
 
   const ticker = setInterval(() => {
-    if (document.hidden) return
+    if (!alive || document.hidden) return
     remainSec -= 1
     if (remainSec <= 0) {
       resetCountdown()
-      load()
+      load(false)
     } else {
       countdownText.textContent = `Làm mới sau: ${remainSec}s`
     }
   }, 1000)
 
-  const channel = sb
+  const onVisibility = () => {
+    if (!document.hidden && alive) load(false)
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+
+  const channel = supabase
     .channel('wy_realtime')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'wy_latest' }, () => {
+      clearLeaderboardCache()
+      if (document.hidden || !alive) return
       clearTimeout(debounceTimer)
-      debounceTimer = setTimeout(load, 400)
+      debounceTimer = setTimeout(() => {
+        if (alive && !document.hidden) load(true)
+      }, 2000)
     })
     .subscribe()
 
   renderControls()
-  load()
+  load(false)
 
   return () => {
+    alive = false
     clearInterval(ticker)
     clearTimeout(debounceTimer)
-    sb.removeChannel(channel)
+    document.removeEventListener('visibilitychange', onVisibility)
+    supabase.removeChannel(channel)
   }
 }

@@ -1,10 +1,22 @@
 import { h } from '../utils/dom.js'
-import { rpc } from '../services/api.js'
 import { onBoardChanged } from '../services/realtime.js'
 import { EVENTS } from '../config/constants.js'
 
-const CACHE_TTL_MS = 25_000
-const POLL_INTERVAL_MS = 45_000
+const CLIENT_CACHE_TTL_MS = 10_000
+const POLL_INTERVAL_MS = 60_000
+
+async function fetchActiveDoneMembersCount(windowMinutes) {
+  const url = `/api/active-members?p_window_minutes=${encodeURIComponent(windowMinutes)}`
+  const resp = await fetch(url, { method: 'GET' })
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status}`)
+  }
+  const data = await resp.json()
+  if (typeof data === 'number') return data
+  if (typeof data?.count === 'number') return data.count
+  if (typeof data?.active_members === 'number') return data.active_members
+  return Number(data ?? 0)
+}
 
 export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
   if (!headerTargetEl) return () => {}
@@ -43,7 +55,7 @@ export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
   async function refresh(force = false) {
     if (!alive || document.hidden) return
     const now = Date.now()
-    if (!force && count !== null && now - cachedAt < CACHE_TTL_MS) {
+    if (!force && count !== null && now - cachedAt < CLIENT_CACHE_TTL_MS) {
       renderLabel()
       return
     }
@@ -51,10 +63,9 @@ export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
 
     inFlight = (async () => {
       try {
-        const res = await rpc('get_active_done_members_count', { p_window_minutes: windowMinutes })
+        const nextVal = await fetchActiveDoneMembersCount(windowMinutes)
         if (!alive) return
-        const nextVal = typeof res === 'number' ? res : Number(res?.active_members ?? 0)
-        count = Number.isNaN(nextVal) ? 0 : nextVal
+        count = Number.isFinite(nextVal) ? Math.max(0, nextVal) : 0
         cachedAt = Date.now()
         renderLabel()
       } catch {
@@ -67,25 +78,21 @@ export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
     return inFlight
   }
 
-  // Khi chính tab này vừa bấm Done -> cập nhật ngay (nếu trước đó count = 0 thì tối thiểu là 1)
   const onLocalDone = () => {
     if (!alive) return
-    if (count === 0) {
-      count = 1
-      renderLabel()
-    }
+    count = Math.max(1, (count ?? 0) + 1)
+    renderLabel()
     clearTimeout(rtTimer)
-    rtTimer = setTimeout(() => refresh(true), 800)
+    rtTimer = setTimeout(() => refresh(true), 5000)
   }
   document.addEventListener(EVENTS.DONE, onLocalDone)
 
-  // Gom thay đổi realtime + rải đều jitter 2s–6s để tránh 500 tab bắn RPC cùng lúc
   const unsubRt = onBoardChanged(
     () => {
       if (!alive || document.hidden) return
-      if (Date.now() - cachedAt < CACHE_TTL_MS) return
+      if (Date.now() - cachedAt < CLIENT_CACHE_TTL_MS) return
       clearTimeout(rtTimer)
-      rtTimer = setTimeout(() => refresh(false), 2000 + Math.random() * 4000)
+      rtTimer = setTimeout(() => refresh(false), 2500 + Math.random() * 4000)
     },
     ['assignments']
   )

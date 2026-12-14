@@ -22,7 +22,8 @@ export function mountStormBanner(container) {
   }
 
   let alive = true
-  let inFlight = false
+  let activePromise = null
+  let rtTimer = null
 
   function render(status) {
     if (!alive) return
@@ -59,25 +60,45 @@ export function mountStormBanner(container) {
   }
 
   async function refresh() {
-    if (!alive || inFlight) return
-    inFlight = true
-    try {
-      const status = await fetchStormStatusV2()
-      if (alive) render(status)
-    } catch (error) {
-      if (alive) console.error('Lỗi tải trạng thái bão vote:', error)
-    } finally {
-      inFlight = false
-    }
+    if (!alive || document.hidden) return
+    if (activePromise) return activePromise
+
+    activePromise = (async () => {
+      try {
+        const status = await fetchStormStatusV2()
+        if (alive) render(status)
+      } catch (error) {
+        if (alive) console.error('Lỗi tải trạng thái bão vote:', error)
+      } finally {
+        activePromise = null
+      }
+    })()
+
+    return activePromise
   }
 
-  const timerId = setInterval(refresh, 15000)
-  const unsubscribe = onBoardChanged(refresh, ['assignments', 'storm_events'])
+  const scheduleRealtimeRefresh = () => {
+    if (!alive || document.hidden) return
+    clearTimeout(rtTimer)
+    rtTimer = setTimeout(() => {
+      if (alive && !document.hidden) refresh()
+    }, 1500 + Math.random() * 2000)
+  }
+
+  const onVisibility = () => {
+    if (!document.hidden && alive) refresh()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+
+  const timerId = setInterval(refresh, 30_000)
+  const unsubscribe = onBoardChanged(scheduleRealtimeRefresh, ['assignments', 'storm_events'])
   refresh()
 
   return () => {
     alive = false
+    clearTimeout(rtTimer)
     clearInterval(timerId)
+    document.removeEventListener('visibilitychange', onVisibility)
     unsubscribe()
     container.replaceChildren()
   }

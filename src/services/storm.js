@@ -14,9 +14,17 @@ let _stormStatusCache = null
 let _stormStatusCachedAt = 0
 let _stormStatusInFlight = null
 
+const CATEGORY_SELECTION_TTL_MS = 15_000
+const _categorySelectionCache = new Map()
+const _categorySelectionInFlight = new Map()
+
 export function invalidateStormStatusCache() {
   _stormStatusCache = null
   _stormStatusCachedAt = 0
+}
+
+export function invalidateStormCategorySelectionCache() {
+  _categorySelectionCache.clear()
 }
 
 function resolveCode(code) {
@@ -39,7 +47,7 @@ export async function fetchStormStatusV2(opts = {}) {
     return _stormStatusCache
   }
 
-  if (!force && _stormStatusInFlight) {
+  if (_stormStatusInFlight) {
     return _stormStatusInFlight
   }
 
@@ -58,12 +66,41 @@ export async function fetchStormStatusV2(opts = {}) {
   return _stormStatusInFlight
 }
 
-export async function fetchStormCategorySelection(code) {
-  const { data, error } = await supabase.rpc('get_storm_category_selection', {
-    p_code: resolveCode(code),
-  })
-  if (error) throw error
-  return data
+export async function fetchStormCategorySelection(code, opts = {}) {
+  const resolved = resolveCode(code)
+  const force = Boolean(opts?.force)
+  const key = resolved || '__default__'
+  const now = Date.now()
+
+  if (!force) {
+    const hit = _categorySelectionCache.get(key)
+    if (hit && hit.expiresAt > now) {
+      return hit.data
+    }
+  }
+
+  if (_categorySelectionInFlight.has(key)) {
+    return _categorySelectionInFlight.get(key)
+  }
+
+  const promise = (async () => {
+    try {
+      const { data, error } = await supabase.rpc('get_storm_category_selection', {
+        p_code: resolved,
+      })
+      if (error) throw error
+      _categorySelectionCache.set(key, {
+        data,
+        expiresAt: Date.now() + CATEGORY_SELECTION_TTL_MS,
+      })
+      return data
+    } finally {
+      _categorySelectionInFlight.delete(key)
+    }
+  })()
+
+  _categorySelectionInFlight.set(key, promise)
+  return promise
 }
 
 export async function saveStormCategorySelection(code, categories) {
@@ -72,6 +109,7 @@ export async function saveStormCategorySelection(code, categories) {
     p_categories: categories,
   })
   if (error) throw error
+  invalidateStormCategorySelectionCache()
   return data
 }
 
