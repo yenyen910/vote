@@ -5,6 +5,7 @@ import { rpcAuthed } from '../../services/api.js'
 import {
   adminUpdateAccountWithStatus,
   adminWithdrawAccounts,
+  importAccounts,
   updateAccount,
 } from '../../services/admin.js'
 import { onBoardChanged, broadcastBoardChanged } from '../../services/realtime.js'
@@ -759,13 +760,31 @@ export function renderAccountsTab(el, user) {
       if (!items.length) {
         return toast(errors[0] || warnings[0] || 'Không có dòng hợp lệ trong file CSV.', 'err')
       }
-      await rpcAuthed('admin_import_accounts', { p_items: items })
+      const BATCH_SIZE = 80
+      let totalCreated = 0
+      const allErrors = [...errors]
+      const total = items.length
+
+      for (let i = 0; i < total; i += BATCH_SIZE) {
+        const part = items.slice(i, i + BATCH_SIZE)
+        const res = await importAccounts(part)
+        totalCreated += Number(res?.created) || 0
+        if (Array.isArray(res?.errors) && res.errors.length) {
+          allErrors.push(...res.errors)
+        }
+        const doneCount = Math.min(i + part.length, total)
+        toast(`Đang nhập tài khoản... ${doneCount}/${total}`, 'info')
+        if (i + BATCH_SIZE < total) {
+          await new Promise((resolve) => setTimeout(resolve, 150))
+        }
+      }
+
       await broadcastBoardChanged('accounts')
       await loadAll()
       const notices = []
-      if (errors.length) notices.push(`bỏ qua ${errors.length} dòng lỗi`)
+      if (allErrors.length) notices.push(`bỏ qua ${allErrors.length} dòng lỗi`)
       if (warnings.length) notices.push(`bỏ qua ${warnings.length} key TOTP quá ngắn`)
-      toast(`Đã import ${items.length} tài khoản${notices.length ? ` | ${notices.join(', ')}` : ''}.`, notices.length ? 'err' : 'ok')
+      toast(`Đã import ${totalCreated} tài khoản${notices.length ? ` | ${notices.join(', ')}` : ''}.`, notices.length ? 'err' : 'ok')
     } catch (err) {
       toast(err.message, 'err')
     }

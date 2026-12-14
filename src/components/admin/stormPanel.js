@@ -291,10 +291,19 @@ export function renderStormPanel(container, { adminCode, onToast }) {
     })
   }
 
-  async function loadAndRender() {
+  let rtTimer = null
+  let isLoading = false
+  let pendingReload = false
+
+  async function loadAndRender({ force = false } = {}) {
+    if (isLoading) {
+      pendingReload = true
+      return
+    }
+    isLoading = true
     try {
       const [st, history] = await Promise.all([
-        fetchStormStatusV2(),
+        fetchStormStatusV2({ force }),
         fetchStormHistory({ code: adminCode }),
       ])
       if (!alive) return
@@ -304,21 +313,33 @@ export function renderStormPanel(container, { adminCode, onToast }) {
     } catch (err) {
       if (!alive) return
       notify(`Lỗi tải cấu hình Bão Vote: ${err.message}`, 'error')
+    } finally {
+      isLoading = false
+      if (alive && pendingReload) {
+        pendingReload = false
+        loadAndRender()
+      }
     }
   }
 
   bindEvents()
 
+  // Chỉ lắng nghe storm_events và settings (bỏ 'assignments' để tránh bão request mỗi khi member vote),
+  // đồng thời gom sự kiện 5 giây và bỏ qua khi tab đang ẩn
   const unsubRealtime = onBoardChanged(
     () => {
-      if (alive) loadAndRender()
+      clearTimeout(rtTimer)
+      rtTimer = setTimeout(() => {
+        if (alive && !document.hidden) loadAndRender({ force: true })
+      }, 5000)
     },
-    ['settings', 'assignments', 'storm_events']
+    ['settings', 'storm_events']
   )
 
-  loadAndRender()
+  loadAndRender({ force: true })
   return () => {
     alive = false
+    clearTimeout(rtTimer)
     unsubRealtime()
   }
 }
