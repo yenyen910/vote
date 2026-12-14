@@ -97,6 +97,34 @@ export const updateAccount = (id, row, code = null) =>
     p_row: row,
   })
 
+export async function adminWithdrawAccounts({ code, accountIds }) {
+  const data = await rpcAuthed('admin_withdraw_accounts', {
+    p_code: code || getCode(),
+    p_account_ids: accountIds,
+  })
+  return Number(data) || 0
+}
+
+export async function adminUpdateAccountWithStatus({
+  code,
+  accountId,
+  type,
+  identifier,
+  secretRef,
+  cooldownHours,
+  status,
+}) {
+  await rpcAuthed('admin_update_account_with_status', {
+    p_code: code || getCode(),
+    p_account_id: accountId,
+    p_type: type ?? null,
+    p_identifier: identifier ?? null,
+    p_secret_ref: secretRef ?? null,
+    p_cooldown_hours: cooldownHours ?? null,
+    p_status: status ?? null,
+  })
+}
+
 export const deleteAccount = (id) =>
   rpcAuthed('admin_delete_account', {
     p_code: getCode(),

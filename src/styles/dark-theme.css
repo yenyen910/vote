@@ -241,7 +241,7 @@
 }
 
 [data-theme="dark"] [role="tablist"],
-[data-theme="dark"] button:not(.btn-primary):not(.btn-danger):not(.is-active):not(.active):not(.who-btn):not(.kpi-modal-close) {
+[data-theme="dark"] button:not(.btn-primary):not(.btn-danger):not(.btn-warning):not(.is-active):not(.active):not(.who-btn):not(.kpi-modal-close) {
   background-color: var(--dm-gray-bg) !important;
   border-color: var(--dm-gray-border) !important;
   color: var(--dm-gray-text) !important;

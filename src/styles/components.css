@@ -7,6 +7,12 @@
 .tag-cooldown { background: var(--countdown-soft); color: var(--countdown); }
 .tag-error { background: var(--danger-soft); color: var(--danger); }
 .tag-none { background: var(--bg); color: var(--ink-soft); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.badge-withdrawn { background: #ede9fe; color: #6d28d9; }
+.badge-error { background: var(--danger-soft); color: var(--danger); }
+.badge-muted { background: #f1f5f9; color: #64748b; }
+.badge-cooldown { background: var(--countdown-soft); color: var(--countdown); }
+.badge-ready { background: var(--done-soft); color: var(--done); }
 
 .notice { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--ink-soft); font-size: .9rem; }
 .notice-err { background: var(--danger-soft); color: var(--danger); display: flex; gap: var(--s-2); align-items: center; justify-content: space-between; }

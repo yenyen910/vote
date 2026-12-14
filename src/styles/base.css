@@ -25,6 +25,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn-done { background: var(--done); color: #fff; }
 .btn-done:hover:not(:disabled) { background: #187049; }
 .btn-danger { background: var(--danger); color: #fff; }
+.btn-warning { background: #d97706; color: #fff; }
+.btn-warning:hover:not(:disabled) { background: #b45309; }
 .btn-sm { padding: .3rem .6rem; font-size: .875rem; }
 .btn-text-danger { color: var(--danger); }
 
