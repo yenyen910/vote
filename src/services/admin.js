@@ -135,7 +135,7 @@ export const deleteAccount = (id) =>
 export async function importAccounts(rows) {
   const out = { created: 0, updated: 0, errors: [] }
   for (const part of chunks(rows)) {
-    const res = await rpcAuthed('admin_import_accounts', { p_rows: part })
+    const res = await rpcAuthed('admin_import_accounts', { p_items: part })
     out.created += Number(res?.created) || 0
     out.updated += Number(res?.updated) || 0
     out.errors.push(...(res?.errors || []))
