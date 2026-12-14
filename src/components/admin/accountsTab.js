@@ -197,6 +197,15 @@ function splitCsvLine(line, delimiter) {
   return out
 }
 
+function normalizeCsvStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return ''
+  if (['locked', 'tam khoa', 'tạm khóa', 'khoa', 'khóa'].includes(s)) return 'locked'
+  if (['withdrawn', 'da rut', 'đã rút', 'rut', 'rút'].includes(s)) return 'withdrawn'
+  if (['available', 'free', 'ready', 'san sang', 'sẵn sàng'].includes(s)) return 'available'
+  return ''
+}
+
 function parseAccountsCsvText(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '')
   const rawLines = clean
@@ -226,6 +235,8 @@ function parseAccountsCsvText(text) {
     'totp_secret',
     '2fa',
     'secret',
+    'status',
+    'trang_thai',
   ])
 
   const hasHeader = firstCells.some((c) => knownHeaders.has(c))
@@ -237,12 +248,14 @@ function parseAccountsCsvText(text) {
       else if (['type', 'loai'].includes(col)) headerMap.type = idx
       else if (['secret_ref', 'password', 'mat_khau'].includes(col)) headerMap.secret_ref = idx
       else if (['totp_secret', '2fa', 'secret'].includes(col)) headerMap.totp_secret = idx
+      else if (['status', 'trang_thai'].includes(col)) headerMap.status = idx
     })
   } else {
     headerMap.type = 0
     headerMap.identifier = 1
     headerMap.secret_ref = 2
     headerMap.totp_secret = 3
+    headerMap.status = 4
   }
 
   const startIdx = hasHeader ? 1 : 0
@@ -283,10 +296,13 @@ function parseAccountsCsvText(text) {
     const totpUpdate = getTotpUpdate(rawTotp)
     if (totpUpdate.tooShort) warnings.push(`Dòng ${lineNo}: key TOTP quá ngắn; đã bỏ qua key 2FA.`)
 
+    const parsedStatus = normalizeCsvStatus(getCol('status'))
+
     const item = {
       type,
       identifier: rawIden,
       secret_ref: rawSecret || null,
+      ...(parsedStatus ? { status: parsedStatus } : {}),
     }
     if (headerMap.totp_secret != null && !totpUpdate.tooShort) item.totp_secret = totpUpdate.value
     items.push(item)
