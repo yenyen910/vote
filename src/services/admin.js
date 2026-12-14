@@ -1,7 +1,7 @@
 import { rpcAuthed } from './api.js'
 import { getCode } from './session.js'
 
-const CHUNK = 80
+const CHUNK = 50
 const chunks = (rows) =>
   Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, i) =>
     rows.slice(i * CHUNK, (i + 1) * CHUNK)

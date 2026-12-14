@@ -760,7 +760,7 @@ export function renderAccountsTab(el, user) {
       if (!items.length) {
         return toast(errors[0] || warnings[0] || 'Không có dòng hợp lệ trong file CSV.', 'err')
       }
-      const BATCH_SIZE = 80
+      const BATCH_SIZE = 50
       let totalCreated = 0
       const allErrors = [...errors]
       const total = items.length
