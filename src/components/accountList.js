@@ -12,7 +12,7 @@ import { toast } from './toast.js'
 
 const IDLE_TIMEOUT_SEC = 25 * 60 // 25 phút (1500 giây)
 const IDLE_TIMEOUT_MIN = IDLE_TIMEOUT_SEC / 60
-const SESSION_SYNC_INTERVAL_MS = 60_000 // Chỉ đối chiếu check_vote_session tối đa 1 lần / phút
+const SESSION_SYNC_INTERVAL_MS = 60_000 // Đối chiếu check_vote_session tối đa 1 lần / phút
 
 function fmtIdleTimer(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -53,18 +53,23 @@ export function mountAccountList(el, opts = {}) {
   let error = ''
   let jitter
   let toggling = false
+  let stopping = false
   let loading = false
-  let hasClickedStart = false
   let initialized = false
   let idleRemainingSec = 0
   let idleDeadlineAt = 0
   let lastSessionCheckAt = 0
+  let timeoutVerifyInFlight = false
   const busy = new Set()
 
   function setIdleTimer(sec) {
     const s = Math.max(0, Number(sec) || 0)
     idleRemainingSec = s
     idleDeadlineAt = s > 0 ? Date.now() + s * 1000 : 0
+  }
+
+  function isSessionActive() {
+    return Boolean(state?.is_active)
   }
 
   const personal = createPersonalSection({
@@ -107,7 +112,7 @@ export function mountAccountList(el, opts = {}) {
             activeType = t.id
             state = null
             render()
-            load()
+            load({ force: true })
           },
         }, t.label),
       ),
@@ -116,17 +121,17 @@ export function mountAccountList(el, opts = {}) {
 
   function render() {
     renderTabs()
-    const isActive = hasClickedStart && Boolean(state?.is_active)
+    const active = isSessionActive()
     const items = state?.accounts || []
 
-    startBtn.disabled = toggling || isActive
-    stopBtn.disabled = toggling || !isActive
-    updateIdleBadge(isActive)
+    startBtn.disabled = toggling || stopping || active
+    stopBtn.disabled = toggling || stopping || !active
+    updateIdleBadge(active)
 
     if (!state) {
       count.textContent = ''
       sharedList.replaceChildren(error
-        ? h('div', { class: 'notice notice-err' }, error, h('button', { class: 'btn btn-ghost btn-sm', onclick: load }, 'Thử lại'))
+        ? h('div', { class: 'notice notice-err' }, error, h('button', { class: 'btn btn-ghost btn-sm', onclick: () => load({ force: true }) }, 'Thử lại'))
         : h('p', { class: 'muted' }, 'Đang tải…'))
       arrangeBoxes()
       return
@@ -135,7 +140,7 @@ export function mountAccountList(el, opts = {}) {
     personal.render(state)
     arrangeBoxes()
 
-    if (!isActive) {
+    if (!active) {
       count.textContent = '(Tạm dừng)'
       sharedList.replaceChildren(
         h('p', { class: 'notice' }, `Đang tạm dừng nhận tài khoản từ kho chung. Bấm "Bắt đầu" để nhận việc (tự dừng nếu quá ${IDLE_TIMEOUT_MIN} phút không Done).`),
@@ -169,31 +174,56 @@ export function mountAccountList(el, opts = {}) {
     sharedList.replaceChildren(...nodes)
   }
 
+  async function syncSessionWithServer({ force = false } = {}) {
+    const code = getCode()
+    if (!code) return null
+
+    const now = Date.now()
+    if (!force && now - lastSessionCheckAt < SESSION_SYNC_INTERVAL_MS) {
+      return null
+    }
+
+    lastSessionCheckAt = now
+    const check = await rpc('check_vote_session', { p_code: code }).catch(() => null)
+    if (!check) return null
+
+    const serverActive = Boolean(check.session_active ?? check.is_active)
+    const serverRem = Math.max(0, Number(check.remaining_seconds ?? 0))
+
+    if (!serverActive || serverRem <= 0) {
+      setIdleTimer(0)
+      if (isSessionActive()) {
+        state = { ...state, is_active: false, accounts: [] }
+        await handleStop('timeout', { silent: false, skipRpc: true })
+      } else if (state) {
+        state = { ...state, is_active: false }
+      }
+      return { expired: true, remaining_seconds: 0 }
+    }
+
+    setIdleTimer(serverRem)
+    return { expired: false, remaining_seconds: serverRem }
+  }
+
   async function load({ force = false, checkSession = false } = {}) {
-    if (loading) return
-    if (initialized && !hasClickedStart && !force) return
+    if (loading || stopping) return
+    if (initialized && !isSessionActive() && !force) return
 
     loading = true
     try {
-      if (!initialized) {
-        initialized = true
-        state = await stopSession().catch(() => getMyAccounts(activeType))
-      } else {
-        state = await getMyAccounts(activeType)
-        const now = Date.now()
-        if (hasClickedStart && (checkSession || now - lastSessionCheckAt >= SESSION_SYNC_INTERVAL_MS)) {
-          lastSessionCheckAt = now
-          const check = await rpc('check_vote_session', { p_code: getCode() }).catch(() => null)
-          const serverRem = Number(check?.remaining_seconds ?? idleRemainingSec)
-          if (check && (!check.session_active || serverRem <= 0)) {
-            hasClickedStart = false
-            setIdleTimer(0)
-            state = await stopSession().catch(() => state)
-            toast(`Đã tự động dừng do quá ${IDLE_TIMEOUT_MIN} phút không có lượt Done nào.`, 'err')
-          } else if (check) {
-            setIdleTimer(serverRem)
-          }
+      const nextState = await getMyAccounts(activeType)
+      initialized = true
+      state = nextState
+
+      if (Boolean(state?.is_active)) {
+        if (idleDeadlineAt <= 0) {
+          setIdleTimer(IDLE_TIMEOUT_SEC)
         }
+        if (checkSession || Date.now() - lastSessionCheckAt >= SESSION_SYNC_INTERVAL_MS) {
+          await syncSessionWithServer({ force: true })
+        }
+      } else {
+        setIdleTimer(0)
       }
       error = ''
     } catch (e) {
@@ -205,20 +235,19 @@ export function mountAccountList(el, opts = {}) {
   }
 
   async function handleStart() {
-    if (toggling) return
+    if (toggling || stopping) return
     toggling = true
     render()
     try {
-      hasClickedStart = true
       setIdleTimer(IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
-      state = await startSession(activeType)
+      const nextState = await startSession(activeType)
+      state = { ...(nextState || {}), is_active: true }
       if (state?.remaining_seconds != null) {
         setIdleTimer(state.remaining_seconds)
       }
       error = ''
     } catch (e) {
-      hasClickedStart = false
       setIdleTimer(0)
       toast(e.message, 'err')
     } finally {
@@ -227,14 +256,20 @@ export function mountAccountList(el, opts = {}) {
     }
   }
 
-  async function handleStop(reason = 'manual', { silent = false } = {}) {
-    if (toggling) return
-    toggling = true
+  async function handleStop(reason = 'manual', { silent = false, skipRpc = false } = {}) {
+    if (stopping) return
+    stopping = true
     render()
     try {
-      hasClickedStart = false
       setIdleTimer(0)
-      state = await stopSession()
+      if (!skipRpc) {
+        const nextState = await stopSession().catch(() => null)
+        state = nextState
+          ? { ...nextState, is_active: false }
+          : { ...(state || {}), is_active: false, accounts: [] }
+      } else {
+        state = { ...(state || {}), is_active: false, accounts: [] }
+      }
       if (!silent) {
         if (reason === 'timeout') {
           toast(`Đã tự động dừng và trả tài khoản về kho chung do quá ${IDLE_TIMEOUT_MIN} phút không bấm Done.`, 'err')
@@ -245,7 +280,7 @@ export function mountAccountList(el, opts = {}) {
     } catch (e) {
       toast(e.message, 'err')
     } finally {
-      toggling = false
+      stopping = false
       render()
     }
   }
@@ -254,7 +289,8 @@ export function mountAccountList(el, opts = {}) {
     busy.add(id)
     render()
     try {
-      state = await completeAccount(id, activeType, totpSecret)
+      const nextState = await completeAccount(id, activeType, totpSecret)
+      state = { ...(nextState || {}), is_active: true }
       setIdleTimer(state?.remaining_seconds ?? IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
       document.dispatchEvent(new CustomEvent(EVENTS.DONE))
@@ -274,7 +310,8 @@ export function mountAccountList(el, opts = {}) {
     busy.add(info.id)
     render()
     try {
-      state = await reportMailError(info.id, info.error_reason, info.error_code, activeType)
+      const nextState = await reportMailError(info.id, info.error_reason, info.error_code, activeType)
+      state = { ...(nextState || {}), is_active: isSessionActive() || Boolean(nextState?.is_active) }
       setIdleTimer(state?.remaining_seconds ?? IDLE_TIMEOUT_SEC)
       lastSessionCheckAt = Date.now()
       toast(`Đã báo lỗi ${info.identifier} (${info.error_reason})`, 'ok')
@@ -288,17 +325,27 @@ export function mountAccountList(el, opts = {}) {
   }
 
   render()
+  load({ force: true, checkSession: true })
 
-  const ticker = setInterval(() => {
+  const ticker = setInterval(async () => {
     if (document.hidden) return
 
     if (state?.personal_accounts?.length) personal.tick()
 
-    if (hasClickedStart && state?.is_active && idleDeadlineAt > 0) {
+    if (isSessionActive() && idleDeadlineAt > 0) {
       idleRemainingSec = Math.max(0, Math.ceil((idleDeadlineAt - Date.now()) / 1000))
       updateIdleBadge(true)
-      if (idleRemainingSec === 0) {
-        handleStop('timeout')
+      if (idleRemainingSec === 0 && !timeoutVerifyInFlight && !stopping) {
+        timeoutVerifyInFlight = true
+        try {
+          const status = await syncSessionWithServer({ force: true })
+          if (!status || !status.expired) {
+            // Nếu server vẫn còn phiên thì giữ nguyên trạng thái và làm mới mốc kiểm tra
+            if (idleRemainingSec <= 0) setIdleTimer(60)
+          }
+        } finally {
+          timeoutVerifyInFlight = false
+        }
       }
     }
 
@@ -314,7 +361,7 @@ export function mountAccountList(el, opts = {}) {
   }, 1000)
 
   const handleVisibility = () => {
-    if (!document.hidden && hasClickedStart) {
+    if (!document.hidden && isSessionActive()) {
       load({ force: true, checkSession: true })
     }
   }
@@ -324,16 +371,16 @@ export function mountAccountList(el, opts = {}) {
     () => clearInterval(ticker),
     () => document.removeEventListener('visibilitychange', handleVisibility),
     poll(el, () => {
-      if (!initialized || hasClickedStart) load()
+      if (!initialized || isSessionActive()) load()
     }, () => {
-      if (!state || !hasClickedStart || !state.is_active) return POLL.accounts
+      if (!state || !isSessionActive()) return POLL.accounts
       const items = state.accounts || []
       return items.length < PER_MEMBER ? POLL.accountsShort : POLL.accounts
     }),
   ]
   if (USE_REALTIME) {
     stops.push(onAccountsChanged(() => {
-      if (!hasClickedStart) return
+      if (!isSessionActive()) return
       clearTimeout(jitter)
       jitter = setTimeout(() => load(), 1000 + Math.random() * 4000)
     }))
