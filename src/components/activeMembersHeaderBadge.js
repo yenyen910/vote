@@ -1,27 +1,141 @@
 import { h } from '../utils/dom.js'
+import { rpc } from '../services/api.js'
 import { onBoardChanged } from '../services/realtime.js'
 import { EVENTS } from '../config/constants.js'
 
 const CLIENT_CACHE_TTL_MS = 10_000
 const POLL_INTERVAL_MS = 60_000
 
-async function fetchActiveDoneMembersCount(windowMinutes) {
-  const url = `/api/active-members?p_window_minutes=${encodeURIComponent(windowMinutes)}`
-  const resp = await fetch(url, { method: 'GET' })
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status}`)
+function normalizeRole(val) {
+  return String(val ?? '').trim().toLowerCase()
+}
+
+function extractRoleFromObject(obj) {
+  if (!obj || typeof obj !== 'object') return ''
+  return (
+    obj.role ||
+    obj.user_role ||
+    obj.userRole ||
+    obj.user?.role ||
+    obj.profile?.role ||
+    obj.member?.role ||
+    obj.session?.role ||
+    ''
+  )
+}
+
+function getStoredCode(opts = {}) {
+  if (opts?.code) return String(opts.code).trim()
+  try {
+    return String(
+      window.localStorage?.getItem('bb_code') ||
+      window.sessionStorage?.getItem('bb_code') ||
+      ''
+    ).trim()
+  } catch {
+    return ''
   }
-  const data = await resp.json()
+}
+
+function detectCurrentRole(opts = {}) {
+  if (opts?.isAdmin === true) return 'admin'
+
+  const explicit = extractRoleFromObject(opts)
+  if (explicit) return normalizeRole(explicit)
+
+  try {
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      if (!storage) continue
+
+      for (const key of ['role', 'user_role', 'userRole', 'current_role']) {
+        const direct = storage.getItem(key)
+        if (direct) return normalizeRole(direct)
+      }
+
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i)
+        if (!key) continue
+        const raw = storage.getItem(key)
+        if (!raw) continue
+        const trimmed = raw.trim()
+        if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue
+        const parsed = JSON.parse(trimmed)
+        const found = extractRoleFromObject(parsed)
+        if (found) return normalizeRole(found)
+      }
+    }
+  } catch {
+    // Bỏ qua nếu storage không truy cập được
+  }
+
+  return ''
+}
+
+function parseCountPayload(data) {
   if (typeof data === 'number') return data
-  if (typeof data?.count === 'number') return data.count
-  if (typeof data?.active_members === 'number') return data.active_members
-  return Number(data ?? 0)
+  if (typeof data === 'string' && data.trim() !== '' && !Number.isNaN(Number(data))) {
+    return Number(data)
+  }
+  if (data && typeof data === 'object') {
+    const candidate =
+      data.count ??
+      data.active_members ??
+      data.activeCount ??
+      data.active_count ??
+      data.total ??
+      data.value ??
+      data.data
+    if (typeof candidate === 'number') return candidate
+    if (typeof candidate === 'string' && candidate.trim() !== '' && !Number.isNaN(Number(candidate))) {
+      return Number(candidate)
+    }
+  }
+  return NaN
+}
+
+async function fetchActiveDoneMembersCount(windowMinutes, code = '') {
+  const params = new URLSearchParams({
+    p_window_minutes: String(windowMinutes),
+  })
+  if (code) {
+    params.set('p_code', code)
+  }
+
+  try {
+    const resp = await fetch(`/api/active-members?${params.toString()}`, {
+      method: 'GET',
+      headers: code ? { 'x-user-code': code } : undefined,
+    })
+    const contentType = resp.headers.get('content-type') || ''
+    if (resp.ok && contentType.includes('application/json')) {
+      const data = await resp.json()
+      const parsed = parseCountPayload(data)
+      if (Number.isFinite(parsed)) return parsed
+    }
+  } catch {
+    // Thử fallback qua RPC bên dưới
+  }
+
+  const rpcData = await rpc('get_active_done_members_count', {
+    p_window_minutes: windowMinutes,
+  })
+  return parseCountPayload(rpcData)
 }
 
 export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
   if (!headerTargetEl) return () => {}
 
+  const role = detectCurrentRole(opts)
+  if (role !== 'admin') {
+    headerTargetEl.querySelectorAll('.header-active-members').forEach((node) => node.remove())
+    return () => {}
+  }
+
+  // Tránh tạo trùng badge nếu mount lại trên cùng header
+  headerTargetEl.querySelectorAll('.header-active-members').forEach((node) => node.remove())
+
   const windowMinutes = Number(opts.windowMinutes) || 15
+  const code = getStoredCode(opts)
   let alive = true
   let count = null
   let cachedAt = 0
@@ -46,7 +160,7 @@ export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
   headerTargetEl.append(badgeEl)
 
   function renderLabel() {
-    const nextText = count === null ? 'Đang làm: —' : `Đang làm: ${count} member`
+    const nextText = count === null ? 'Đang làm: 0 member' : `Đang làm: ${count} member`
     if (labelEl.textContent !== nextText) {
       labelEl.textContent = nextText
     }
@@ -63,14 +177,15 @@ export function mountActiveMembersHeaderBadge(headerTargetEl, opts = {}) {
 
     inFlight = (async () => {
       try {
-        const nextVal = await fetchActiveDoneMembersCount(windowMinutes)
+        const nextVal = await fetchActiveDoneMembersCount(windowMinutes, code)
         if (!alive) return
         count = Number.isFinite(nextVal) ? Math.max(0, nextVal) : 0
         cachedAt = Date.now()
-        renderLabel()
-      } catch {
-        // Giữ nguyên số hiện tại nếu mất mạng tạm thời
+      } catch (err) {
+        if (count === null) count = 0
+        console.warn('[activeMembersHeaderBadge] Không lấy được số member đang làm:', err)
       } finally {
+        renderLabel()
         inFlight = null
       }
     })()

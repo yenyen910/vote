@@ -22,9 +22,13 @@ export function renderShell(root, user, onLogout, menu = []) {
     class: 'topbar-right',
     style: 'display:flex;align-items:center;gap:10px;',
   })
-  const canViewActiveMembers = [ROLES.ADMIN, ROLES.LEADER].includes(user?.role)
-  const stopActiveBadge = canViewActiveMembers
-    ? mountActiveMembersHeaderBadge(headerRight, { windowMinutes: 15 })
+  const isAdmin = String(user?.role || '').toLowerCase() === ROLES.ADMIN
+  const stopActiveBadge = isAdmin
+    ? mountActiveMembersHeaderBadge(headerRight, {
+        role: user?.role,
+        code: user?.code,
+        windowMinutes: 15,
+      })
     : null
 
   const cleanupShell = () => {
