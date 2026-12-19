@@ -2,17 +2,6 @@ import { h } from '../utils/dom.js'
 
 const TRIGGER_EVENT = 'wy:show_thank_you_popup'
 
-function buildAwardCard(subjectName, awardLine) {
-  return h(
-    'div',
-    { class: 'wy-ty-award-card' },
-    h('p', { class: 'wy-ty-award-lead' }, 'Chúc mừng'),
-    h('p', { class: 'wy-ty-award-name' }, subjectName),
-    h('div', { class: 'wy-ty-award-divider' }),
-    h('p', { class: 'wy-ty-award-title' }, awardLine)
-  )
-}
-
 export function mountThankYouPopup() {
   let overlayEl = null
 
@@ -38,7 +27,7 @@ export function mountThankYouPopup() {
         class: 'wy-thankyou-btn',
         onclick: closePopup,
       },
-      'Cảm ơn và đóng'
+      'Đóng'
     )
 
     const modal = h(
@@ -63,10 +52,23 @@ export function mountThankYouPopup() {
       h(
         'div',
         { class: 'wy-ty-awards' },
-        buildAwardCard('Mason Nguyễn', 'trở thành We Young Artist 2026.'),
-        buildAwardCard(
-          'Fanmeeting Báck Together',
-          'trở thành Best Fanmeeting of the Year - We Young 2026.'
+        h(
+          'p',
+          {},
+          'Chúc mừng ',
+          h('strong', {}, 'Mason Nguyễn'),
+          ' trở thành ',
+          h('strong', {}, 'We Young Artist 2026'),
+          '.'
+        ),
+        h(
+          'p',
+          {},
+          'Chúc mừng ',
+          h('strong', {}, 'Fanmeeting Báck Together'),
+          ' trở thành ',
+          h('strong', {}, 'Best Fanmeeting of the Year - We Young 2026'),
+          '.'
         )
       ),
       h(
