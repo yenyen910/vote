@@ -7,10 +7,7 @@ let sharedChannel = null
 let debounceTimer = null
 let pendingPayload = null
 
-const THANK_YOU_AT_MS = new Date('2026-12-20T00:00:00+07:00').getTime()
 const THANK_YOU_EVENT_NAME = 'wy:show_thank_you_popup'
-let thankYouBroadcastSent = false
-let thankYouWatchTimer = null
 
 const TABLE_CACHE_MAP = {
   assignments: [
@@ -111,23 +108,7 @@ function notifyAll(payload) {
   }, 1500)
 }
 
-function ensureThankYouWatcher() {
-  if (thankYouWatchTimer) return
-  const check = () => {
-    if (Date.now() >= THANK_YOU_AT_MS) {
-      emitLocalThankYouPopup()
-      if (!thankYouBroadcastSent) {
-        thankYouBroadcastSent = true
-        broadcastThankYouPopup()
-      }
-    }
-  }
-  check()
-  thankYouWatchTimer = setInterval(check, 5000)
-}
-
 function ensureChannel() {
-  ensureThankYouWatcher()
   if (sharedChannel) return sharedChannel
   sharedChannel = supabase
     .channel('board')
