@@ -7,6 +7,11 @@ let sharedChannel = null
 let debounceTimer = null
 let pendingPayload = null
 
+const THANK_YOU_AT_MS = new Date('2026-12-20T00:00:00+07:00').getTime()
+const THANK_YOU_EVENT_NAME = 'wy:show_thank_you_popup'
+let thankYouBroadcastSent = false
+let thankYouWatchTimer = null
+
 const TABLE_CACHE_MAP = {
   assignments: [
     'get_subgroup_review_queue',
@@ -37,8 +42,33 @@ const TABLE_CACHE_MAP = {
     'admin_list_teams_with_subgroups',
     'get_subgroup_progress_report',
   ],
+  storm_windows: [
+    'get_storm_status_v2',
+    'get_storm_category_breakdown',
+  ],
+  storm_category_settings: [
+    'get_storm_status_v2',
+    'get_storm_category_breakdown',
+  ],
   subgroup_daily_kpis: ['get_subgroup_progress_report'],
   member_daily_kpis: ['get_member_daily_progress', 'get_my_progress_kpi'],
+}
+
+function emitLocalThankYouPopup() {
+  if (typeof document === 'undefined') return
+  document.dispatchEvent(new CustomEvent(THANK_YOU_EVENT_NAME))
+}
+
+function handleRemoteForceReload() {
+  if (typeof window === 'undefined') return
+  try {
+    const guardKey = `wy_force_reload_${Math.floor(Date.now() / 60000)}`
+    if (window.sessionStorage?.getItem(guardKey) === '1') return
+    window.sessionStorage?.setItem(guardKey, '1')
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn sessionStorage
+  }
+  window.location.reload()
 }
 
 function invalidateCacheForPayload(payload) {
@@ -81,15 +111,59 @@ function notifyAll(payload) {
   }, 1500)
 }
 
+function ensureThankYouWatcher() {
+  if (thankYouWatchTimer) return
+  const check = () => {
+    if (Date.now() >= THANK_YOU_AT_MS) {
+      emitLocalThankYouPopup()
+      if (!thankYouBroadcastSent) {
+        thankYouBroadcastSent = true
+        broadcastThankYouPopup()
+      }
+    }
+  }
+  check()
+  thankYouWatchTimer = setInterval(check, 5000)
+}
+
 function ensureChannel() {
+  ensureThankYouWatcher()
   if (sharedChannel) return sharedChannel
   sharedChannel = supabase
     .channel('board')
     .on('broadcast', { event: 'board_changed' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'accounts' }, ({ payload }) => notifyAll(payload))
     .on('broadcast', { event: 'sync' }, ({ payload }) => notifyAll(payload))
+    .on('broadcast', { event: 'thank_you_popup' }, () => emitLocalThankYouPopup())
+    .on('broadcast', { event: 'force_reload' }, () => handleRemoteForceReload())
     .subscribe()
   return sharedChannel
+}
+
+export async function broadcastThankYouPopup() {
+  try {
+    const ch = ensureChannel()
+    await ch.send({
+      type: 'broadcast',
+      event: 'thank_you_popup',
+      payload: { at: Date.now() },
+    })
+  } catch (e) {
+    console.error('Thank you broadcast error:', e)
+  }
+}
+
+export async function broadcastForceReload() {
+  try {
+    const ch = ensureChannel()
+    await ch.send({
+      type: 'broadcast',
+      event: 'force_reload',
+      payload: { at: Date.now() },
+    })
+  } catch (e) {
+    console.error('Force reload broadcast error:', e)
+  }
 }
 
 export async function broadcastBoardChanged(table = 'accounts') {

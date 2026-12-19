@@ -2,6 +2,8 @@ import { h } from '../utils/dom.js'
 import { ROLES } from '../config/constants.js'
 import { mountStormBanner } from './stormBanner.js'
 import { mountActiveMembersHeaderBadge } from './activeMembersHeaderBadge.js'
+import { mountThankYouPopup } from './thankYouPopup.js'
+import { onBoardChanged } from '../services/realtime.js'
 import { getTheme, toggleTheme } from '../utils/theme.js'
 
 const ROLE_LABELS = {
@@ -17,6 +19,8 @@ export function renderShell(root, user, onLogout, menu = []) {
   const stormHost = h('div', { class: 'storm-banner-shell' })
   const main = h('main', { class: 'page' }, stormHost)
   const stopStormBanner = mountStormBanner(stormHost)
+  const stopThankYou = mountThankYouPopup()
+  const stopRealtimeKeepalive = onBoardChanged(() => {})
 
   const headerRight = h('div', {
     class: 'topbar-right',
@@ -32,6 +36,8 @@ export function renderShell(root, user, onLogout, menu = []) {
     : null
 
   const cleanupShell = () => {
+    if (typeof stopThankYou === 'function') stopThankYou()
+    if (typeof stopRealtimeKeepalive === 'function') stopRealtimeKeepalive()
     if (typeof stopActiveBadge === 'function') stopActiveBadge()
     if (typeof stopStormBanner === 'function') stopStormBanner()
     document.removeEventListener('themechange', syncThemeLabel)
