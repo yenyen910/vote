@@ -45,8 +45,9 @@
   position: fixed;
   inset: 0;
   z-index: 99999;
-  background: rgba(40, 51, 101, 0.45);
-  backdrop-filter: blur(4px);
+  background: rgba(40, 51, 101, 0.52);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px); /* hỗ trợ Safari / iOS */
   display: flex;
   align-items: center;
   justify-content: center;
