@@ -1,5 +1,3 @@
-
-
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
@@ -18,6 +16,7 @@ import { renderMember } from './pages/member.js'
 import { renderAdmin } from './pages/admin.js'
 import { renderLeader } from './pages/leader.js'
 import { h } from './utils/dom.js'
+import { mountWrappedOverlay } from './components/wrappedOverlay.js'
 
 const app = document.getElementById('app')
 let stop = null
@@ -26,6 +25,7 @@ function show(user) {
   stop?.(); stop = null
   app.replaceChildren()
   if (!user) return renderLogin(app, show)
+
   const isMemberOrReviewer = user.role === ROLES.MEMBER || user.role === ROLES.REVIEWER || user.is_reviewer
   const page = user.role === ROLES.ADMIN ? renderAdmin
     : user.role === ROLES.LEADER && TEAM_UI ? renderLeader
@@ -36,7 +36,17 @@ function show(user) {
       h('button', { class: 'btn', onclick: () => { logout(); show(null) } }, 'Đăng xuất')))
     return
   }
+
   stop = page(app, user, () => { logout(); show(null) })
+
+  const memberKey = user?.id || user?.user_id || user?.email || user?.name || null
+  if (memberKey) {
+    try {
+      mountWrappedOverlay({ ...user, id: memberKey })
+    } catch (err) {
+      console.error('Lỗi mở Wrapped:', err)
+    }
+  }
 }
 
-restore().then(show)
+restore().then(show) 
